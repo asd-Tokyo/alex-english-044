@@ -1,6 +1,6 @@
 import {SEARCH_SYSTEM,searchWeb,sourcePrompt} from './web-search.js?v=0.4.5r9';
 import {createQuotaMeter,CAPS,QUOTA_KEY} from './quota.js?v=0.4.3r5';
-import {cloudEngine,checkCloudStartup,probeMinimal} from './cloud-gemma.js?v=0.4.5r12';
+import {cloudEngine,checkCloudStartup,probeMinimal} from './cloud-gemma.js?v=0.4.5r13';
 import {defaults as legacyDefaults,normalizeSettings as legacyNormalize,systemPrompt as legacySystemPrompt,researchRequest,LEVEL_SETTINGS} from './research-config.js?v=0.4.4r6';
 import {defaultsForModel as researchDefaults,normalizeAdaptive as normalizeSettings,composeSystem as systemPrompt,profileFor,PROFILES,PROMPTS,planTurn,adaptiveRequest,auditCandidate,severeIssues,resolveActiveTopic,specificFallback} from './adaptive-dialogue.js?v=0.4.5';
 import {changeMemoryScope,observeMemory,finishMemory} from './conversation-memory.js?v=0.4.2';
@@ -49,8 +49,8 @@ const quotaMeters={gemma:createQuotaMeter(quotaStore,renderQuota),gemma31:create
 const fmt=n=>n.toLocaleString('ja-JP');
 function renderQuota(){
  const key=isCloud(current)?current:isCloud(selected())?selected():null;
- $('gemmaQuota').hidden=!(byokKey&&key);if(!key)return;
- if(trialMode()){ $('quotaCaption').textContent='研究協力者向け試用枠（共有）';$('quotaTokens').textContent=(trialRemaining===null?'—':trialRemaining)+' / 180 回';$('quotaRpm').textContent='20回/60秒';$('quotaRpd').textContent='180回/日';$('quotaNote').textContent='残量は直近のサーバー応答時。上限到達後は自分のAPIキーで接続。';return;}
+ $('gemmaQuota').hidden=!(key&&(byokKey||trialMode()));if(!key)return;
+ if(trialMode()){ $('quotaCaption').textContent='研究協力者向け試用枠（全員の本日使用回数）';$('quotaTokens').textContent=(trialRemaining===null?'—':180-trialRemaining)+' / 180 回';$('quotaRpm').textContent='残り '+(trialRemaining===null?'—':trialRemaining)+' 回';$('quotaRpd').textContent='20回/60秒';$('quotaNote').textContent=trialUpdated?'サーバー集計 '+trialUpdated+' 時点（日本時間・試行数）':'試用枠を確認中…';return;}
  $('quotaCaption').textContent=`${models[key].label} · 入力トークン残り（直近60秒の推計）`;
  const q=quotaMeters[key].snapshot();$('quotaTokens').textContent=`${fmt(q.inputLeft)} / ${fmt(CAPS.input)}`;
  $('quotaRpm').textContent=`${fmt(q.rpmLeft)} / ${CAPS.rpm} 回（分）`;
@@ -59,9 +59,11 @@ function renderQuota(){
 }
 
 let activeConfig=null;
-let dialogueState=newState(),research=researchDefaults(selected()),freeRecords=[],rawSinceControl=false,byokKey='',trialRemaining=null;
+let dialogueState=newState(),research=researchDefaults(selected()),freeRecords=[],rawSinceControl=false,byokKey='',trialRemaining=null,trialUpdated='',trialChecking=false;
 const trialMode=()=>$('credentialMode').value==='trial';
 if(new URLSearchParams(location.search).get('trial')==='1')$('credentialMode').value='trial';
+// 日次利用数は匿名のサーバー集計を取得。接続前も読める。AI推論は呼ばない。
+async function refreshTrialStatus(){if(!trialMode()||trialChecking)return;trialChecking=true;try{const r=await fetch('https://alex-api-route-probe.me-super2006.workers.dev/trial/health',{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(8000)});if(!r.ok)return;const v=await r.json();if(Number.isInteger(v.remaining)&&v.remaining>=0&&v.remaining<=180){trialRemaining=v.remaining;trialUpdated=new Date().toLocaleTimeString('ja-JP',{timeZone:'Asia/Tokyo',hour12:false});renderQuota();}}catch{}finally{trialChecking=false;}}
 const device=()=>({memory:navigator.deviceMemory,cores:navigator.hardwareConcurrency,isolated:globalThis.crossOriginIsolated,shared:typeof SharedArrayBuffer!=='undefined'});
 const requestedProfile=()=>resolveProfile($('profile').value,device());
 const sourceManager=initSources(()=>activeConfig?.profile||requestedProfile());
@@ -149,11 +151,11 @@ async function adoptCloudKey(key){
 $('byokKey').addEventListener('input',()=>{if(!blockedResearch()){showCloudControls();if($('teacherAdult').checked&&$('byokKey').value.trim()&&$('status').textContent.includes('APIキーを入力欄に'))setStatus('キー入力済み。接続ボタンを押してください。');}});
 $('byokKey').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();if(!blockedResearch())loadCloud();}});
 // 接続種別の変更時には資格情報と既存接続を破棄する。別経路へ送らない。
-$('credentialMode').onchange=async()=>{byokKey='';trialRemaining=null;$('byokKey').value='';$('relayFallback').hidden=true;if(isCloud(current))await dispose();controls();setStatus(trialMode()?'招待コードを入力して接続。':'APIキーを入力して接続。');};
+$('credentialMode').onchange=async()=>{byokKey='';trialRemaining=null;trialUpdated='';$('byokKey').value='';$('relayFallback').hidden=true;if(isCloud(current))await dispose();controls();refreshTrialStatus();setStatus(trialMode()?'招待コードを入力して接続。':'APIキーを入力して接続。');};
 $('cloudConnect').onclick=()=>loadCloud();
 $('relayFallback').onclick=()=>{$('cloudRoute').value='relay';loadCloud();};
 $('clearKey').onclick=async()=>{byokKey='';$('byokKey').value='';if(isCloud(current))await dispose();controls();setStatus('APIキーを消去しました。');};
-function makeCloud(key){return cloudEngine(()=>byokKey,trialMode()?null:quotaMeters[key],models[key].name,{thinking:()=>trialMode()?'MINIMAL':$('thinking').value,attempts:()=>trialMode()?3:$('attempts').value,route:()=>trialMode()?'trial':$('cloudRoute').value,adultConfirmed:()=>$('teacherAdult').checked,onTrialRemaining:n=>{trialRemaining=n;renderQuota();},onRetry:(done,total,ms)=>setStatus(`Google APIが混雑（503）。${ms/1000}秒後に再試行（${done+1}/${total}）…`)});}
+function makeCloud(key){return cloudEngine(()=>byokKey,trialMode()?null:quotaMeters[key],models[key].name,{thinking:()=>trialMode()?'MINIMAL':$('thinking').value,attempts:()=>trialMode()?3:$('attempts').value,route:()=>trialMode()?'trial':$('cloudRoute').value,adultConfirmed:()=>$('teacherAdult').checked,onTrialRemaining:n=>{trialRemaining=n;trialUpdated=new Date().toLocaleTimeString('ja-JP',{timeZone:'Asia/Tokyo',hour12:false});renderQuota();},onTrialAttempt:()=>refreshTrialStatus(),onRetry:(done,total,ms)=>setStatus(`Google APIが混雑（503）。${ms/1000}秒後に再試行（${done+1}/${total}）…`)});}
 async function loadCloud(){
  const key=selected(),model=models[key];if(!isCloud(key))return;
  if(blockedResearch())return;const apiKey=cloudInput();if(!apiKey)return;
@@ -737,7 +739,7 @@ $('releaseSpeech').onclick=()=>{if(busy||preparing||recognition||tts||live)retur
 $('bench').onclick=async()=>{if(!ready||busy||preparing||recognition||tts||live)return;const cfg=activeConfig;if(!cfg)return;busy=true;controller=new AbortController();controls();const signal=controller.signal;const samples=[];try{for(const [i,q] of ['Describe a favorite food in two simple English sentences.','Describe a rainy day in two simple English sentences.'].entries()){if(signal.aborted)throw new DOMException('Stopped','AbortError');$('benchResult').textContent=`測定中 ${i+1}/2（Alexを停止で中止）`;const opts=chatOptions(current,'Reply in simple English, two short sentences.',[],q),t=performance.now();const res=await engine.createChatCompletion({...opts,max_tokens:48,temperature:0.1,top_p:0.9,cache_prompt:false,stream:false,abortSignal:signal});if(signal.aborted)throw new DOMException('Stopped','AbortError');const text=visibleAnswer(res.choices?.[0]?.message?.content,current);if(!text)throw Error('応答本文がありません。');samples.push({seconds:(performance.now()-t)/1000,tokens:res.usage?.completion_tokens,text});}const m=benchmarkSummary(samples,cfg.profile);$('benchResult').textContent=`${models[current].label} / ${cfg.profile.label} / 平均 ${m.avg?.toFixed(2)??'不明'}秒 / ${m.rate===null?'tokens/s 不明':m.rate.toFixed(1)+' tokens/s（入力処理込み・'+m.tokenSamples+'/2件）'}\n${samples.map((s,i)=>`${i+1}: ${s.seconds.toFixed(2)}秒 / ${s.tokens??'不明'} tokens / ${s.text}`).join('\n')}\n${m.advice} 設定は自動変更しません。`; }catch(e){$('benchResult').textContent=signal.aborted?'測定を中止しました。':'測定エラー：'+e.message;}finally{controller=null;busy=false;controls();}};
 $('chatMode').onchange=()=>{if(!voiceMode()){pauseLive();if(recognition||preparing)cancelMic();stopTTS();voiceStatus('文字モードに切り替えました。');}else{$('voiceSettings').open=true;voiceStatus('「音声認識を準備」→「話す」または「連続音声会話を開始」。');}controls();};
 document.querySelectorAll('input[name=model]').forEach(x=>x.addEventListener('change',()=>{if(!ready)syncResearchModel(selected());controls();}));$('acceptLlama').onchange=controls;
-updateCopy();updateRate();window.addEventListener('pagehide',()=>{byokKey='';$('byokKey').value='';pauseLive();cancelMic();stopTTS();controller?.abort();closeASR();closeKokoro();});env();controls();window.addEventListener('storage',e=>{if(e.key===QUOTA_KEY||e.key===QUOTA_KEY+'-31b')renderQuota();});const quotaTimer=setInterval(renderQuota,1000);quotaTimer.unref?.();window.addEventListener('pagehide',()=>clearInterval(quotaTimer));
+updateCopy();updateRate();window.addEventListener('pagehide',()=>{byokKey='';$('byokKey').value='';pauseLive();cancelMic();stopTTS();controller?.abort();closeASR();closeKokoro();});env();controls();window.addEventListener('storage',e=>{if(e.key===QUOTA_KEY||e.key===QUOTA_KEY+'-31b')renderQuota();});refreshTrialStatus();const trialTimer=setInterval(refreshTrialStatus,20000);window.addEventListener('pagehide',()=>clearInterval(trialTimer));const quotaTimer=setInterval(renderQuota,1000);quotaTimer.unref?.();window.addEventListener('pagehide',()=>clearInterval(quotaTimer));
 
 // Fixed synthetic turns: real app adapter, no learner transcript or personal data. One click.
 let longReport=null;

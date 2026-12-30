@@ -45,7 +45,7 @@ export function cloudEngine(getKey,meter,model,settings={},fetcher=fetch,sleeper
    const start=performance.now();let resp;
    try{resp=await fetcher(url,{method:'POST',headers:route==='trial'?{'Content-Type':'application/json','Authorization':'Bearer '+key}:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify(route==='trial'?{...body,adultConfirmed:true}:body),cache:'no-store',credentials:'omit',signal});}
    catch(e){if(signal?.aborted)throw e;throw Object.assign(Error(route==='direct'?'Googleの応答をブラウザで確認できませんでした（HTTP状態不明）。中継経路もお試しください。':'中継サーバーの応答を確認できませんでした（HTTP状態不明）。'),{code:'network_or_cors',attempts,route});}
-   attempts.push({attempt:i+1,status:resp.status,ms:Math.round(performance.now()-start)});
+   attempts.push({attempt:i+1,status:resp.status,ms:Math.round(performance.now()-start)});if(route==='trial')settings.onTrialAttempt?.();
    if(!resp.ok){
     if(route==='trial'&&resp.status!==503){const msg=resp.status===429?'試用枠の上限または一時停止中です。自分のAPIキーを設定してください。':resp.status===403?'招待コードを確認してください。':'試用APIへの接続に失敗しました。';throw Object.assign(Error('HTTP '+resp.status+'：'+msg),{status:resp.status,attempts,code:'trial_error'});}
     if(resp.status!==503||i+1>=tries){let reason='';try{const e=(await resp.json()).error;const r=e?.details?.find(d=>['API_KEY_INVALID','API_KEY_SERVICE_BLOCKED','API_KEY_HTTP_REFERRER_BLOCKED','API_KEY_RESTRICTED'].includes(d?.reason))?.reason;reason=r||'';}catch{}throw safeError(resp.status,attempts,reason);}
