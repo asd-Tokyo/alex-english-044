@@ -33,7 +33,7 @@ const isCloud=key=>!!models[key]?.cloud;
 const otherGemma=key=>key==='gemma31'?'gemma':'gemma31';
 function updateWorkflowSummaries(){
  $('conditionsSummary').textContent=`② 会話内容・レベル・研究設定：${$('topic').value} / ${$('level').value}`;
- $('modeSummary').textContent=`③ 会話方法・音声設定：${$('chatMode').value==='voice'?'音声モード':'文字モード'}`;
+ $('modeSummary').textContent=`③ 会話方法・音声：${$('chatMode').value==='voice'?'音声モード':'文字モード'}`;
 }
 for(const id of ['topic','level','chatMode'])$(id).addEventListener('change',updateWorkflowSummaries);
 updateWorkflowSummaries();
@@ -54,7 +54,7 @@ function renderQuota(){
  const q=quotaMeters[key].snapshot();$('quotaTokens').textContent=`${fmt(q.inputLeft)} / ${fmt(CAPS.input)}`;
  $('quotaRpm').textContent=`${fmt(q.rpmLeft)} / ${CAPS.rpm} 回（分）`;
  $('quotaRpd').textContent=`${fmt(q.rpdLeft)} / ${fmt(CAPS.rpd)} 回（日）`;
- $('quotaNote').textContent='このセッション内・選択モデル別の推計。Google側の実残量ではありません。未計測トークンや他アプリの利用分は反映されません。リクエストは送信試行数。';
+ $('quotaNote').textContent='このセッションの推計（他アプリ分を除く）。回数は送信試行数。';
 }
 
 let activeConfig=null;
@@ -78,7 +78,7 @@ function updateResearchUI(){
  if(!$('researchPromptBox').hidden)researchPreview();
 }
 function showResearch(){const v=research;$('promptProfileBadge').textContent=(ready?'適用プロファイル：':'起動予定プロファイル：')+PROFILES[v.profileId].label+' / '+models[v.modelKey].label+(v.base===PROMPTS[v.profileId]?'（標準指示）':'（編集済み指示）');const free=$('ragMode').value==='free';$('experimentBadge').hidden=!v.active||!free;$('experimentBadge').textContent=v.control?'研究 JS ON':'研究 JS OFF';
- $('researchStatus').textContent=!free?'研究設定は保存されていますが、資料モードでは適用されません。':`適用済み #${v.revision} / JS ${v.control?'ON':'OFF'} / 人格 ${{alex:'標準Alex',none:'なし',custom:'自由設定'}[v.persona]} / パラメーター ${v.paramsEnabled?'ON':'OFF'}。次の応答に自動反映。`+(v.control?'（モデル別支援制御）':v.paramsEnabled?'（パラメーター指示のみ・候補書換なし）':'（生応答・候補書換なし）');
+ $('researchStatus').textContent=!free?'資料モード：独立した制御':`適用済み #${v.revision} / JS ${v.control?'ON':'OFF'} / 人格 ${{alex:'標準Alex',none:'なし',custom:'自由設定'}[v.persona]} / パラメーター ${v.paramsEnabled?'ON':'OFF'}。次の応答に自動反映。`+(v.control?'（モデル別支援制御）':v.paramsEnabled?'（パラメーター指示のみ・候補書換なし）':'（生応答・候補書換なし）');
 }
 function setResearchFields(v){$('researchControl').value=v.control?'on':'off';$('researchPersona').value=v.persona;$('researchPersonaText').value=v.personaText;$('researchBase').value=v.base;$('researchExtra').value=v.extra;$('researchUseParams').checked=v.paramsEnabled;for(const [k,id] of Object.entries(paramIds)){if(checkKeys.has(k))$(id).checked=v.params[k];else $(id).value=String(v.params[k]);}updateResearchUI();}
 const researchFieldIds=['researchControl','researchPersona','researchPersonaText','researchBase','researchExtra','researchUseParams','researchReset',...Object.values(paramIds)];
@@ -92,7 +92,7 @@ function switchPersonaContext(next){
 function applyResearch(next){
  const changed=switchPersonaContext(next);
  research={...next,revision:research.revision+1};modelResearch.set(research.modelKey,research);showResearch();
- if(changed)$('researchStatus').textContent+=' 人格変更：表示とログは保持し、自由会話のAI入力履歴を切り替えました。';
+ if(changed)$('researchStatus').textContent+=' 人格変更：AI入力履歴を更新。';
 }
 function syncResearchModel(key,activate=false){
  if(!models[key])return;
@@ -115,9 +115,9 @@ setResearchFields(research);showResearch();
 // 研究機能は研究版の中心なので常に利用できる。成人確認はAI実行・通信の条件に限る。
 function showCloudControls(){
  const cloud=isCloud(selected());
- $('byokPanel').hidden=!cloud;$('cloudSwitchNote').hidden=!cloud;
+ $('byokPanel').hidden=!cloud;$('localSetup').hidden=cloud;$('cloudSwitchNote').hidden=!cloud;
  for(const id of ['byokKey','cloudConnect','clearKey','cloudRoute','relayFallback','thinking','attempts','teacherAdult'])$(id).disabled=blockedResearch();
- $('keyStatus').textContent=$('byokKey').value.trim()?'キー入力済み。接続ボタンを押してください。':byokKey?'キー設定済（セッション内）':'APIキーを貼り付けて、そのまま接続を押してください。';if(!blockedResearch())$('cloudConnect').textContent='クラウドAIを接続して開始';
+ $('keyStatus').textContent=$('byokKey').value.trim()?'キー入力済み。接続ボタンを押してください。':byokKey?'キー設定済（セッション内）':'APIキーを貼り付けて接続。';if(!blockedResearch())$('cloudConnect').textContent='クラウドAIを接続';
 }
 // タイトルのボタンは研究設定への移動だけを行い、表示・非表示の状態を持たない。
 $('researchJump').onclick=()=>{$('conversationConditions').open=true;$('researchPanel').open=true;$('researchPanel').scrollIntoView({block:'start',behavior:'smooth'});};
@@ -209,7 +209,7 @@ function controls(){
  const audio=voiceMode();
  $('voicePanel').hidden=!audio;$('voiceSettings').hidden=!audio;$('rateControl').hidden=!audio;$('mic').hidden=!audio;
  $('chat').classList.toggle('text-mode',!audio);
- $('modeHint').textContent=audio?'音声と文字入力が使えます。Alexの応答を読み上げます。':'文字入力・文字応答のみ。マイクと自動読み上げは停止します。会話履歴はそのままです。';
+ $('modeHint').textContent=audio?'音声入力・読み上げ・文字入力':'文字入力・文字応答';
  const locked=busy||preparing||!!recognition||tts||live;$('webSearch').disabled=locked;$('webProvider').disabled=locked;for(const id of researchFieldIds)$(id).disabled=locked;$('researchCompare').disabled=locked||!ready||!$('teacherAdult').checked;$('researchRepeat').disabled=locked;$('researchConditions').disabled=locked;$('researchCases').disabled=locked;
  $('llamaConsent').hidden=selected()!=='llama';$('acceptLlama').disabled=locked||(ready&&current==='llama');
  for(const id of ['cached','download','cacheDownload','check','local','remove','unload','backend','threads','profile','file','reset','topic','level'])$(id).disabled=locked;
@@ -223,7 +223,7 @@ function controls(){
  $('live').textContent=live?'■ 連続音声会話を終了':'連続音声会話を開始';
  $('live').setAttribute('aria-pressed',String(live));
  for(const id of ['lang','allowCloud','installSpeech','checkSpeech','autoSend'])$(id).disabled=!audio||live||preparing||!!recognition;
- $('allowCloud').disabled=!audio||usesWhisper()||live||preparing||!!recognition; $('installSpeech').disabled=!audio||busy||live||preparing||!!recognition||tts; $('voicePreview').disabled=!audio||busy||preparing||!!recognition||live||tts; $('voiceSelect').disabled=!audio||tts||busy||preparing||!!recognition||live;
+ $('allowCloud').disabled=!audio||usesWhisper()||live||preparing||!!recognition; $('allowCloud').closest('label').hidden=usesWhisper(); $('installSpeech').disabled=!audio||busy||live||preparing||!!recognition||tts; $('voicePreview').disabled=!audio||busy||preparing||!!recognition||live||tts; $('voiceSelect').disabled=!audio||tts||busy||preparing||!!recognition||live;
  $('voicePreviewStop').disabled=!audio||!tts;$('ttsEngine').disabled=!audio||locked;$('releaseTTS').hidden=$('ttsEngine').value!=='kokoro';$('releaseTTS').disabled=locked||!kokoroReady;
  $('diagLongAuto').disabled=locked; $('diagThemeAuto').disabled=locked; $('diagReferenceAuto').disabled=locked;$('diagFeedbackAuto').disabled=locked; $('bench').disabled=!ready||locked; $('releaseSpeech').disabled=locked||!asrReady; updateProfile();
  if(ready)$('sendHint').textContent='';showCloudControls();updateModelSummary();renderQuota();const cloud=isCloud(selected());$('cloudDiagnosisPanel').hidden=!cloud;$('cloudDiagnosis').disabled=locked||!cloud;$('cloudBackup').disabled=locked||!byokKey;$('cloudConversationBackup').disabled=locked||!byokKey;if(!byokKey){$('cloudBackup').hidden=true;$('cloudConversationError').hidden=true;}$('cached').hidden=cloud;$('cached').textContent='保存済みモデルで開始';if(cloud){for(const id of ['download','cacheDownload','check','local','remove','file','backend','threads'])$(id).disabled=true;}if(isCloud(current))$('ragMode').disabled=true;if(!$('teacherAdult').checked){for(const id of ['cached','download','cacheDownload','local','check','mic','live'])$(id).disabled=true;}
@@ -256,7 +256,7 @@ async function load(kind){if(busy)return;const key=selected(),m=models[key];if(m
  const profile=requestedProfile(),threads=threadCount(profile,$('threads').value,device());
  await next.loadModel(source,loadConfig(profile,threads,gpu));if(signal.aborted)throw new DOMException('Stopped','AbortError');engine=next;next=null;ready=true;current=key;syncResearchModel(key,true);activeConfig={profile,threads:engine.getNumThreads(),requestedThreads:$('threads').value,backend:$('backend').value};$('benchResult').textContent='このモデル・設定で測定できます。';setStatus(`${m.label} 起動完了 / ${gpu?'WebGPU（指定）':'CPU指定'} / ${engine.getNumThreads()}スレッド`);$('cloudBackup').hidden=true;$('cloudConversationError').hidden=true;try{await lookup();}catch(e){console.warn(e);}
  }catch(e){console.error(e);if(next)try{await next.exit();}catch{}setStatus(signal.aborted?'起動を停止しました。':'起動エラー：'+(e.message||e),!signal.aborted);}finally{controller=null;busy=false;$('progress').hidden=true;controls();}}
-function bubble(role,text,refs=[]){const timestamp=localTimestamp(new Date());transcriptEntries.push({role,text,refs,timestamp});updateCopy();const box=document.createElement('article');box.className='bubble '+role;const who=document.createElement('div');who.className='who';who.textContent=role==='user'?'You':'Alex';const clock=document.createElement('time');clock.className='chat-timestamp';clock.dateTime=timestamp.iso;clock.textContent=timestamp.time;clock.title=timestamp.full;clock.setAttribute('aria-label',timestamp.full);who.append(' ',clock);const content=document.createElement('div');content.className='content';content.textContent=text;box.append(who,content);if(role==='assistant'){const b=document.createElement('button');b.type='button';b.textContent='▶ もう一度';b.onclick=()=>{if(!voiceMode()||busy||recognition||preparing)return;clearLiveTimer();speak(text);};box.append(b);if(refs.some(r=>r.kind==='web')){const d=document.createElement('details');d.className='answer-sources';d.open=true;const summary=document.createElement('summary');summary.textContent='検索で取得した参照元（回答の正確性は要確認）';d.append(summary);for(const r of refs){const row=document.createElement('div'),a=document.createElement('a');a.href=r.url;a.textContent='['+r.label+'] '+r.title;a.target='_blank';a.rel='noopener noreferrer';row.append(a);if(r.license){const c=document.createElement('a');c.href='https://creativecommons.org/licenses/by-sa/4.0/';c.target='_blank';c.rel='noopener noreferrer';c.textContent=' ／ Wikipedia contributors ／ '+r.license;row.append(c);}d.append(row);}box.append(d);}else sourceManager.appendRefs(box,refs);}$('chat').querySelector('.empty')?.remove();$('chat').append(box);$('chat').scrollTop=$('chat').scrollHeight;return box;}
+function bubble(role,text,refs=[]){const timestamp=localTimestamp(new Date());transcriptEntries.push({role,text,refs,timestamp});updateCopy();const box=document.createElement('article');box.className='bubble '+role;const who=document.createElement('div');who.className='who';who.textContent=role==='user'?'You':'Alex';const clock=document.createElement('time');clock.className='chat-timestamp';clock.dateTime=timestamp.iso;clock.textContent=timestamp.time;clock.title=timestamp.full;clock.setAttribute('aria-label',timestamp.full);who.append(' ',clock);const content=document.createElement('div');content.className='content';content.textContent=text;box.append(who,content);if(role==='assistant'){const b=document.createElement('button');b.type='button';b.textContent='▶ もう一度';b.onclick=()=>{if(!voiceMode()||busy||recognition||preparing)return;clearLiveTimer();speak(text);};box.append(b);if(refs.some(r=>r.kind==='web')){const d=document.createElement('details');d.className='answer-sources';d.open=true;const summary=document.createElement('summary');summary.textContent='検索で取得した参照元';d.append(summary);for(const r of refs){const row=document.createElement('div'),a=document.createElement('a');a.href=r.url;a.textContent='['+r.label+'] '+r.title;a.target='_blank';a.rel='noopener noreferrer';row.append(a);if(r.license){const c=document.createElement('a');c.href='https://creativecommons.org/licenses/by-sa/4.0/';c.target='_blank';c.rel='noopener noreferrer';c.textContent=' ／ Wikipedia contributors ／ '+r.license;row.append(c);}d.append(row);}box.append(d);}else sourceManager.appendRefs(box,refs);}$('chat').querySelector('.empty')?.remove();$('chat').append(box);$('chat').scrollTop=$('chat').scrollHeight;return box;}
 function chatOptions(key,instruction,prior,text){
  // All four selected Instruct GGUFs use their embedded chat templates (jinja:true).
  const turns=[...prior.map(x=>({...x})),{role:'user',content:text}];
@@ -515,10 +515,10 @@ function refreshVoices(){
 }
 window.speechSynthesis?.addEventListener('voiceschanged',refreshVoices);refreshVoices();
 $('voiceSelect').onchange=()=>{savedVoice[$('ttsEngine').value]=$('voiceSelect').value;};
-$('ttsEngine').onchange=()=>{stopTTS();if($('ttsEngine').value==='native')closeKokoro();refreshVoices();$('ttsEngineNote').textContent=$('ttsEngine').value==='kokoro'?'自然な英米音声。モデル約92MB＋ライブラリを初回取得（無料・端末内）。試聴で準備できます。端末によっては読み上げ開始まで時間がかかります。':'追加モデル不要。端末にインストール済みの英語音声から選択できます。';$('ttsStatus').textContent='';controls();};
+$('ttsEngine').onchange=()=>{stopTTS();if($('ttsEngine').value==='native')closeKokoro();refreshVoices();$('ttsEngineNote').textContent=$('ttsEngine').value==='kokoro'?'初回約92MB＋ライブラリ。試聴で準備。':'追加ダウンロード不要。';$('ttsStatus').textContent='';controls();};
 $('voicePreview').onclick=()=>{if(voiceMode()&&!busy&&!recognition&&!preparing&&!live)speak('Hello! I am Alex. Nice to meet you. What do you like to do in your free time?');};
 $('voicePreviewStop').onclick=()=>{pauseLive();stopTTS();$('ttsStatus').textContent='読み上げを停止しました。';voiceStatus('読み上げを停止しました。');};
-$('lang').onchange=()=>{if(asrReady&&asrModel!==$('lang').value)closeASR();if(usesWhisper())$('allowCloud').checked=false;controls();$('asrStatus').textContent=usesWhisper()?(asrReady?'準備完了：'+whisperLabels[$('lang').value]:whisperLabels[$('lang').value]+'：初回にモデルとライブラリの取得が必要です。'):'ブラウザ認識：端末内言語パックを優先。未対応の場合は外部認識の明示的な許可が必要です。';};
+$('lang').onchange=()=>{if(asrReady&&asrModel!==$('lang').value)closeASR();if(usesWhisper())$('allowCloud').checked=false;controls();$('asrStatus').textContent=usesWhisper()?(asrReady?'準備完了：'+whisperLabels[$('lang').value]:whisperLabels[$('lang').value]+'：初回はモデルとライブラリを取得。'):'ブラウザ認識：端末内認識を優先。';};
 function logVoice(message){const el=$('voiceLog');el.textContent=(el.textContent+`[${new Date().toLocaleTimeString()}] ${message}\n`).split('\n').slice(-45).join('\n');}
 function voiceStatus(message){$('voiceStatus').textContent=message;logVoice(message);}
 function clearLiveTimer(){clearTimeout(liveTimer);liveTimer=null;}
@@ -533,7 +533,7 @@ function closeKokoro(reason='音声合成を中止しました。'){
 function callKokoro(type,extra={}){
  if(kokoroPending)throw Error('読み上げ処理中です。');
  if(!kokoroWorker){
-  kokoroWorker=new Worker(new URL('tts-worker.js?v=0.4.5r10',document.baseURI),{type:'module'});
+  kokoroWorker=new Worker(new URL('tts-worker.js?v=0.4.5r11',document.baseURI),{type:'module'});
   kokoroWorker.onmessage=({data:m})=>{
    const p=kokoroPending;if(!p||m.id!==p.id)return;
    if(m.type==='progress'){const progress=Number.isFinite(m.progress)?Math.round(m.progress)+'%':'';$('ttsStatus').textContent='Kokoro準備：'+(m.file||m.status||'')+' '+progress;return;}
@@ -617,7 +617,7 @@ let asrWorker=null,asrReady=false,asrModel=null,asrId=0,asrPending=null;
 function closeASR(reason='音声処理を中止しました。'){if(asrPending){const p=asrPending;asrPending=null;clearTimeout(p.timer);p.reject(Error(reason));}asrWorker?.terminate();asrWorker=null;asrReady=false;asrModel=null;}
 function callASR(type,extra={},transfer=[]){
  if(asrPending)throw Error('音声処理が実行中です。');
- if(!asrWorker){asrWorker=new Worker(new URL('asr-worker.js?v=0.4.5r10',document.baseURI),{type:'module'});asrWorker.onmessage=({data:m})=>{
+ if(!asrWorker){asrWorker=new Worker(new URL('asr-worker.js?v=0.4.5r11',document.baseURI),{type:'module'});asrWorker.onmessage=({data:m})=>{
   const p=asrPending;if(!p||m.id!==p.id)return;
   if(m.type==='progress'){if(Number.isFinite(m.progress))$('asrStatus').textContent=`音声モデル準備：${m.file||''} ${Math.round(m.progress)}%`;else $('asrStatus').textContent=`音声モデル準備：${m.file||m.status||''}`;return;}
   asrPending=null;clearTimeout(p.timer);m.type==='error'?p.reject(Error(m.message)):p.resolve(m);
@@ -727,7 +727,7 @@ $('rate').oninput=updateRate;
 for(const id of ['profile','threads','backend'])$(id).onchange=updateProfile;
 $('releaseSpeech').onclick=()=>{if(busy||preparing||recognition||tts||live)return;closeASR();$('asrStatus').textContent='Whisperのメモリを解放しました。キャッシュは保持します。';controls();};
 $('bench').onclick=async()=>{if(!ready||busy||preparing||recognition||tts||live)return;const cfg=activeConfig;if(!cfg)return;busy=true;controller=new AbortController();controls();const signal=controller.signal;const samples=[];try{for(const [i,q] of ['Describe a favorite food in two simple English sentences.','Describe a rainy day in two simple English sentences.'].entries()){if(signal.aborted)throw new DOMException('Stopped','AbortError');$('benchResult').textContent=`測定中 ${i+1}/2（Alexを停止で中止）`;const opts=chatOptions(current,'Reply in simple English, two short sentences.',[],q),t=performance.now();const res=await engine.createChatCompletion({...opts,max_tokens:48,temperature:0.1,top_p:0.9,cache_prompt:false,stream:false,abortSignal:signal});if(signal.aborted)throw new DOMException('Stopped','AbortError');const text=visibleAnswer(res.choices?.[0]?.message?.content,current);if(!text)throw Error('応答本文がありません。');samples.push({seconds:(performance.now()-t)/1000,tokens:res.usage?.completion_tokens,text});}const m=benchmarkSummary(samples,cfg.profile);$('benchResult').textContent=`${models[current].label} / ${cfg.profile.label} / 平均 ${m.avg?.toFixed(2)??'不明'}秒 / ${m.rate===null?'tokens/s 不明':m.rate.toFixed(1)+' tokens/s（入力処理込み・'+m.tokenSamples+'/2件）'}\n${samples.map((s,i)=>`${i+1}: ${s.seconds.toFixed(2)}秒 / ${s.tokens??'不明'} tokens / ${s.text}`).join('\n')}\n${m.advice} 設定は自動変更しません。`; }catch(e){$('benchResult').textContent=signal.aborted?'測定を中止しました。':'測定エラー：'+e.message;}finally{controller=null;busy=false;controls();}};
-$('chatMode').onchange=()=>{if(!voiceMode()){pauseLive();if(recognition||preparing)cancelMic();stopTTS();voiceStatus('文字モードに切り替えました。');}else{$('voiceSettings').open=true;voiceStatus('音声モードに切り替えました。「話す」または「連続音声会話を開始」を押してください。');}controls();};
+$('chatMode').onchange=()=>{if(!voiceMode()){pauseLive();if(recognition||preparing)cancelMic();stopTTS();voiceStatus('文字モードに切り替えました。');}else{$('voiceSettings').open=true;voiceStatus('「音声認識を準備」→「話す」または「連続音声会話を開始」。');}controls();};
 document.querySelectorAll('input[name=model]').forEach(x=>x.addEventListener('change',()=>{if(!ready)syncResearchModel(selected());controls();}));$('acceptLlama').onchange=controls;
 updateCopy();updateRate();window.addEventListener('pagehide',()=>{byokKey='';$('byokKey').value='';pauseLive();cancelMic();stopTTS();controller?.abort();closeASR();closeKokoro();});env();controls();window.addEventListener('storage',e=>{if(e.key===QUOTA_KEY||e.key===QUOTA_KEY+'-31b')renderQuota();});const quotaTimer=setInterval(renderQuota,1000);quotaTimer.unref?.();window.addEventListener('pagehide',()=>clearInterval(quotaTimer));
 

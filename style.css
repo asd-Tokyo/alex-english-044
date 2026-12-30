@@ -100,3 +100,37 @@ details:not([open])>summary{min-height:26px;padding:3px 0!important;line-height:
 #voiceSettings select{max-width:100%;font-size:13px}
 #ttsStatus,#ttsEngineNote,#asrStatus{font-size:12px;line-height:1.5;overflow-wrap:anywhere}
 #voiceSettings hr{border:0;border-top:1px solid var(--line);margin:10px 0}
+
+/* r11: 見出しと操作を主役に。説明を削り、文字は小さくしすぎない。 */
+main{max-width:900px}
+section{padding:14px}
+.model{padding:10px;gap:3px 8px}
+.model:has(input:checked){padding:9px}
+.model strong{font-size:14px;line-height:1.4}
+.model strong small,.model span,.model .muted{font-size:12px;line-height:1.4}
+.model strong small{font-weight:500}
+.model input[type=radio]{width:18px;height:18px;accent-color:var(--accent)}
+.note,.muted,footer,#status,#env,#metrics,#voiceMode,#micLevelText,#asrStatus,#copyStatus,.voicepanel #voiceStatus,.profile-info,.source-description{font-size:12px;line-height:1.5}
+.row label,.local,.conversation-settings>label,.meterrow,.source-panel label{font-size:13px}
+button,select,.row select,details select,.local input,.source-panel button,.source-panel select{font-size:13px;min-height:36px}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.adult-gate{padding:8px 12px}
+.adult-gate .adult-confirm{margin:2px 0}
+.adult-gate-hint{margin-left:33px!important}
+details:not([open]){padding:3px 9px!important}
+details:not([open])>summary{min-height:28px;line-height:1.5!important}
+#voiceSettings{margin-top:8px}
+#voiceSettings>label{display:block}
+#voiceSettings select{min-height:36px}
+#ttsStatus:empty,#copyStatus:empty,#sendHint:empty,#env:empty{display:none}
+.compact-help{margin:6px 0;padding-left:1.4em;font-size:12px;line-height:1.65}
+#localSetup[hidden]{display:none!important}
+@media(max-width:480px){
+  main{padding:8px 8px 24px}
+  section{padding:10px}
+  .models{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .model strong{font-size:13px}
+  .model span,.model .muted,.model strong small{font-size:11px}
+  #byokKey{width:100%;min-width:0;flex-basis:100%}
+  button,select{min-height:40px}
+}
