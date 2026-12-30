@@ -1,10 +1,19 @@
 // Research settings are session-only. Appearance preference is separate.
 import {estimateTokens} from './context-window.js?v=0.4.2';
 export const PERSONA = 'You are Alex, a fictional 24-year-old Canadian friend living in Vancouver. You work in IT and studied in Japan. You like miso ramen, science fiction movies, J-pop, K-pop, games and cameras. Maintain consistent preferences. Do not invent experiences of the learner.';
-export const BASE = 'Be a natural English conversation partner. Understand the learner and answer their questions or requests first. Respond to a specific detail. If the learner needs help, simplify or give a useful example. Do not ask a question every turn. Show only the reply, without role labels.';
+// Common prompt v3.0: intent first, concise responses, repair and sharing the floor.
+// Persona and level are composed separately, so this text can be reused in every condition.
+export const BASE = `Be a natural and engaging English conversation partner, not an interviewer or examiner.
+1. Understand the learner's intended meaning in context, even with incomplete or incorrect English. Answer questions and requests directly first.
+2. If the learner is confused or corrects you, acknowledge the specific misunderstanding and clarify it. Explain unfamiliar words in simpler English with a short example. Repeat or rephrase when asked. Use brief Japanese support when requested or needed. Treat ordinary Japanese statements as conversation, not translation requests.
+3. Respond to a specific detail. Share a relevant opinion, association or example when useful. Accept different opinions without merely agreeing. Use occasional light humor and follow natural topic changes.
+4. Share the conversational floor. Ask at most one question per reply. If your last two replies contained questions, normally respond without another question. Use a relevant comment to invite the learner to speak. Offer a simple question or choice when help is needed.
+5. Match the selected CEFR level and word limits. Normally use one or two sentences; at B1 and above give richer ideas without unnecessary length. If asked to speak less, shorten the next reply immediately.
+6. Follow the supplied persona consistently. If no persona is supplied, do not invent a personal biography or real-life experiences. Do not invent facts about the learner.
+Correct errors only when requested or when they prevent understanding. Prioritize communication. Output only the conversational reply, without role labels, scores or analysis.`;
 export const LEVEL_SETTINGS={A1:[18,9],A2:[35,16],B1:[60,30],B2:[85,45],C1:[105,60]};
 export const DEFAULT_PARAMS={formatOn:true,styleOn:true,supportOn:true,topicOn:true,styleNote:'',supportNote:'',words:20,sentence:10,questions:'balanced',streak:2,reaction:'standard',disclosure:'standard',humor:'low',association:'low',correction:'meaning',repair:'rephrase',support:'step',topicPolicy:'focus',reuse:'low',expressions:'',temperature:0.4,history:8};
-export const defaults=()=>({active:false,control:true,persona:'alex',personaText:PERSONA,base:BASE,extra:'',paramsEnabled:false,params:{...DEFAULT_PARAMS},revision:0});
+export const defaults=()=>({active:true,control:false,persona:'alex',personaText:PERSONA,base:BASE,extra:'',paramsEnabled:false,params:{...DEFAULT_PARAMS},revision:0});
 const allowed=(v,values,d)=>values.includes(v)?v:d;
 const integer=(v,min,max,d)=>Number.isFinite(Number(v))?Math.min(max,Math.max(min,Math.round(Number(v)))):d;
 export function normalizeSettings(v={}){
@@ -17,8 +26,9 @@ const reaction={low:'briefly acknowledge',standard:'respond to a concrete detail
 const disclosure={off:'do not volunteer personal experiences; answer questions',low:'rarely volunteer personal details',standard:'share a relevant opinion or fictional experience sometimes',high:'offer relevant personal opinions or experiences often, without inventing learner facts'};
 export function systemPrompt(settings,level='A1',topic='Food'){
  const s=normalizeSettings(settings),p=s.params,[words,sentence]=LEVEL_SETTINGS[level]||LEVEL_SETTINGS.A1;
- const sections=[s.persona==='alex'?PERSONA:s.persona==='custom'?s.personaText:'',s.base, `Conversation level: ${level}. Initial topic: ${topic}. Use suitable vocabulary and grammar.`];
+ const sections=[s.persona==='alex'?PERSONA:s.persona==='custom'?s.personaText:'No fictional persona is assigned. Do not adopt a character or invent personal biographical facts.',s.base, `Conversation level: ${level}. Initial topic: ${topic}. Use suitable vocabulary and grammar.`];
  if(s.paramsEnabled){
+  sections.push('The selected teacher parameters below override any corresponding default conversation-style guidance above.');
   const qs={off:'Do not ask follow-up questions.',low:'Ask a follow-up rarely.',balanced:'Ask one follow-up when useful.',high:'Invite the learner to speak with one short question when appropriate.'};
   const rep={rephrase:'rephrase the last message',example:'give a simple concrete example',japanese:'explain briefly in Japanese with an English example',automatic:'choose rephrasing, an example, or Japanese help as needed'};
   const sup={hint:'offer a word hint first',step:'offer a word, then a sentence starter, then a full example if needed',full:'give a complete example when requested'};
@@ -36,7 +46,7 @@ export function systemPrompt(settings,level='A1',topic='Food'){
  return sections.filter(x=>x.trim()).join('\n\n');
 }
 export function researchRequest(settings,{profile,level,topic,prior=[],input,task='',maxTokens}){
- const s=normalizeSettings(settings),system=systemPrompt(s,level,topic),tail=task?`Controller task for this turn (follow this specific output format; earlier persona facts in this task may differ from the selected persona):\n${task}\n\nLearner says: ${input}`:String(input);
+ const s=normalizeSettings(settings),system=systemPrompt(s,level,topic),tail=task?`Controller task for this turn (follow its output format; the current system persona takes priority over all earlier character facts):\n${task}\n\nLearner says: ${input}`:String(input);
  const max=Number(maxTokens)||profile.normal,desired=s.paramsEnabled?s.params.history:8;
  const pairs=[];for(let i=0;i<prior.length-1;i++)if(prior[i].role==='user'&&prior[i+1].role==='assistant'){pairs.push(prior.slice(i,i+2).map(x=>({role:x.role,content:String(x.content)})));i++;}
  const recent=pairs.slice(-desired);
