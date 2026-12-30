@@ -1,6 +1,6 @@
 import {SEARCH_SYSTEM,searchWeb,sourcePrompt} from './web-search.js?v=0.4.5r9';
 import {createQuotaMeter,CAPS,QUOTA_KEY} from './quota.js?v=0.4.3r5';
-import {cloudEngine,checkCloudStartup,probeMinimal} from './cloud-gemma.js?v=0.4.4r5';
+import {cloudEngine,checkCloudStartup,probeMinimal} from './cloud-gemma.js?v=0.4.5r12';
 import {defaults as legacyDefaults,normalizeSettings as legacyNormalize,systemPrompt as legacySystemPrompt,researchRequest,LEVEL_SETTINGS} from './research-config.js?v=0.4.4r6';
 import {defaultsForModel as researchDefaults,normalizeAdaptive as normalizeSettings,composeSystem as systemPrompt,profileFor,PROFILES,PROMPTS,planTurn,adaptiveRequest,auditCandidate,severeIssues,resolveActiveTopic,specificFallback} from './adaptive-dialogue.js?v=0.4.5';
 import {changeMemoryScope,observeMemory,finishMemory} from './conversation-memory.js?v=0.4.2';
@@ -50,6 +50,7 @@ const fmt=n=>n.toLocaleString('ja-JP');
 function renderQuota(){
  const key=isCloud(current)?current:isCloud(selected())?selected():null;
  $('gemmaQuota').hidden=!(byokKey&&key);if(!key)return;
+ if(trialMode()){ $('quotaCaption').textContent='研究協力者向け試用枠（共有）';$('quotaTokens').textContent=(trialRemaining===null?'—':trialRemaining)+' / 180 回';$('quotaRpm').textContent='20回/60秒';$('quotaRpd').textContent='180回/日';$('quotaNote').textContent='残量は直近のサーバー応答時。上限到達後は自分のAPIキーで接続。';return;}
  $('quotaCaption').textContent=`${models[key].label} · 入力トークン残り（直近60秒の推計）`;
  const q=quotaMeters[key].snapshot();$('quotaTokens').textContent=`${fmt(q.inputLeft)} / ${fmt(CAPS.input)}`;
  $('quotaRpm').textContent=`${fmt(q.rpmLeft)} / ${CAPS.rpm} 回（分）`;
@@ -58,7 +59,9 @@ function renderQuota(){
 }
 
 let activeConfig=null;
-let dialogueState=newState(),research=researchDefaults(selected()),freeRecords=[],rawSinceControl=false,byokKey='';
+let dialogueState=newState(),research=researchDefaults(selected()),freeRecords=[],rawSinceControl=false,byokKey='',trialRemaining=null;
+const trialMode=()=>$('credentialMode').value==='trial';
+if(new URLSearchParams(location.search).get('trial')==='1')$('credentialMode').value='trial';
 const device=()=>({memory:navigator.deviceMemory,cores:navigator.hardwareConcurrency,isolated:globalThis.crossOriginIsolated,shared:typeof SharedArrayBuffer!=='undefined'});
 const requestedProfile=()=>resolveProfile($('profile').value,device());
 const sourceManager=initSources(()=>activeConfig?.profile||requestedProfile());
@@ -116,22 +119,25 @@ setResearchFields(research);showResearch();
 function showCloudControls(){
  const cloud=isCloud(selected());
  $('byokPanel').hidden=!cloud;$('localSetup').hidden=cloud;$('cloudSwitchNote').hidden=!cloud;
- for(const id of ['byokKey','cloudConnect','clearKey','cloudRoute','relayFallback','thinking','attempts','teacherAdult'])$(id).disabled=blockedResearch();
- $('keyStatus').textContent=$('byokKey').value.trim()?'キー入力済み。接続ボタンを押してください。':byokKey?'キー設定済（セッション内）':'APIキーを貼り付けて接続。';if(!blockedResearch())$('cloudConnect').textContent='クラウドAIを接続';
+ for(const id of ['credentialMode','byokKey','cloudConnect','clearKey','cloudRoute','relayFallback','thinking','attempts','teacherAdult'])$(id).disabled=blockedResearch();
+ const trial=trialMode();$('credentialLabel').textContent=trial?'招待コード':'自分のGoogle APIキー';$('byokLink').hidden=trial;$('trialNote').hidden=!trial;$('cloudAdvanced').hidden=trial;$('relayFallback').hidden=trial||$('relayFallback').hidden;
+ $('keyStatus').textContent=$('byokKey').value.trim()?'キー入力済み。接続ボタンを押してください。':byokKey?'キー設定済（セッション内）':trial?'招待コードを入力して接続。':'APIキーを貼り付けて接続。';if(!blockedResearch())$('cloudConnect').textContent='クラウドAIを接続';
 }
 // タイトルのボタンは研究設定への移動だけを行い、表示・非表示の状態を持たない。
 $('researchJump').onclick=()=>{$('conversationConditions').open=true;$('researchPanel').open=true;$('researchPanel').scrollIntoView({block:'start',behavior:'smooth'});};
 $('teacherAdult').onchange=async()=>{
  if(!$('teacherAdult').checked){byokKey='';$('byokKey').value='';await dispose();resetChat();controls();setStatus('利用確認が未完了です。画面上の必須項目を確認してください。');return;}
  // 同意が完了した瞬間に、それ以前の警告を消して次の操作を案内する。
- controls();$('sendHint').textContent=ready?'':'利用確認済み。①でモデルを起動してください。';setStatus(isCloud(selected())?'利用確認済み。Google APIキーを入力し、接続してください。':'利用確認済み。選択したモデルを起動してください。');
+ controls();$('sendHint').textContent=ready?'':'利用確認済み。①でモデルを起動してください。';setStatus(isCloud(selected())?(trialMode()?'利用確認済み。招待コードを入力してください。':'利用確認済み。Google APIキーを入力し、接続してください。'):'利用確認済み。選択したモデルを起動してください。');
 };
 // キーの設定と接続は一つの操作。必須条件を満たさないときもボタンを無効化せず、理由を表示する。
 function cloudInput(){
  const explain=(message,target)=>{setStatus(message,true);$('keyStatus').textContent=message;$(target).focus();return '';};
  if(!$('teacherAdult').checked)return explain('18歳以上・研究利用の確認欄にチェックしてください。','teacherAdult');
  const pending=$('byokKey').value.trim(),key=pending||byokKey;
- if(!key)return explain('自分のGoogle APIキーを入力欄に貼り付けてください。','byokKey');
+ if(!key)return explain(trialMode()?'招待コードを入力してください。':'自分のGoogle APIキーを入力欄に貼り付けてください。','byokKey');
+ if(trialMode()&&!/^AX-[a-f0-9]{32}$/.test(key))return explain('招待コードを確認してください。','byokKey');
+ if(!trialMode()&&/^AX-[a-f0-9]{32}$/.test(key))return explain('招待コードは試用版を選択して入力してください。','byokKey');
  if(/\s/.test(key))return explain('APIキーに空白が含まれています。正しいキーを貼り付けてください。','byokKey');
  return key;
 }
@@ -142,17 +148,19 @@ async function adoptCloudKey(key){
 }
 $('byokKey').addEventListener('input',()=>{if(!blockedResearch()){showCloudControls();if($('teacherAdult').checked&&$('byokKey').value.trim()&&$('status').textContent.includes('APIキーを入力欄に'))setStatus('キー入力済み。接続ボタンを押してください。');}});
 $('byokKey').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();if(!blockedResearch())loadCloud();}});
+// 接続種別の変更時には資格情報と既存接続を破棄する。別経路へ送らない。
+$('credentialMode').onchange=async()=>{byokKey='';trialRemaining=null;$('byokKey').value='';$('relayFallback').hidden=true;if(isCloud(current))await dispose();controls();setStatus(trialMode()?'招待コードを入力して接続。':'APIキーを入力して接続。');};
 $('cloudConnect').onclick=()=>loadCloud();
 $('relayFallback').onclick=()=>{$('cloudRoute').value='relay';loadCloud();};
 $('clearKey').onclick=async()=>{byokKey='';$('byokKey').value='';if(isCloud(current))await dispose();controls();setStatus('APIキーを消去しました。');};
-function makeCloud(key){return cloudEngine(()=>byokKey,quotaMeters[key],models[key].name,{thinking:()=>$('thinking').value,attempts:()=>$('attempts').value,route:()=>$('cloudRoute').value,onRetry:(done,total,ms)=>setStatus(`Google APIが混雑（503）。${ms/1000}秒後に再試行（${done+1}/${total}）…`)});}
+function makeCloud(key){return cloudEngine(()=>byokKey,trialMode()?null:quotaMeters[key],models[key].name,{thinking:()=>trialMode()?'MINIMAL':$('thinking').value,attempts:()=>trialMode()?3:$('attempts').value,route:()=>trialMode()?'trial':$('cloudRoute').value,adultConfirmed:()=>$('teacherAdult').checked,onTrialRemaining:n=>{trialRemaining=n;renderQuota();},onRetry:(done,total,ms)=>setStatus(`Google APIが混雑（503）。${ms/1000}秒後に再試行（${done+1}/${total}）…`)});}
 async function loadCloud(){
  const key=selected(),model=models[key];if(!isCloud(key))return;
  if(blockedResearch())return;const apiKey=cloudInput();if(!apiKey)return;
  busy=true;controller=new AbortController();controls();$('cloudConnect').textContent='接続確認中…';setStatus(model.label+'の接続を確認しています…');$('cloudBackup').hidden=true;$('cloudConversationError').hidden=true;$('relayFallback').hidden=true;
  try{await adoptCloudKey(apiKey);const engineNew=makeCloud(key);await checkCloudStartup(engineNew,controller.signal);
  const continuing=transcriptEntries.length>0;await dispose();engine=engineNew;current=key;ready=true;syncResearchModel(key,true);activeConfig={profile:{...requestedProfile(),context:16384,normal:224,support:192,pairs:25,history:12000},threads:null,requestedThreads:'—',backend:'google-api'};$('ragMode').value='free';$('ragMode').dispatchEvent(new Event('change'));$(key+'Cache').textContent='API応答確認済み';$('benchResult').textContent='クラウド設定で測定できます。';setStatus(model.label+' 起動完了 / Google API / 推論 '+$('thinking').value+(continuing?' / 会話履歴を保持':''));}
- catch(e){setStatus('クラウド接続エラー：'+e.message,true);$('cloudDiagnosisResult').textContent='通常接続：'+e.message;$(key+'Cache').textContent='接続失敗';if(e.code==='network_or_cors'&&$('cloudRoute').value==='direct')$('relayFallback').hidden=false;if(e.status===503||e.status===429){showCloudBackup(key,e.message);} }finally{controller=null;busy=false;controls();if($('status').classList.contains('error'))$('keyStatus').textContent=$('status').textContent;else if(ready&&isCloud(current))$('keyStatus').textContent='接続確認済み・キーはセッション内のみ';}
+ catch(e){setStatus('クラウド接続エラー：'+e.message,true);$('cloudDiagnosisResult').textContent='通常接続：'+e.message;$(key+'Cache').textContent='接続失敗';if(!trialMode()&&e.code==='network_or_cors'&&$('cloudRoute').value==='direct')$('relayFallback').hidden=false;if(e.status===503||(!trialMode()&&e.status===429)){showCloudBackup(key,e.message);} }finally{controller=null;busy=false;controls();if($('status').classList.contains('error'))$('keyStatus').textContent=$('status').textContent;else if(ready&&isCloud(current))$('keyStatus').textContent='接続確認済み・キーはセッション内のみ';}
 }
 
 let backupKey='gemma31';
@@ -171,7 +179,7 @@ $('cloudDiagnosis').onclick=async()=>{
  const key=selected();if(!isCloud(key)||blockedResearch())return;const apiKey=cloudInput();if(!apiKey)return;busy=true;controller=new AbortController();controls();
  $('cloudDiagnosisResult').textContent='最小リクエスト送信中：'+models[key].label;
  try{await adoptCloudKey(apiKey);const result=await probeMinimal(makeCloud(key),controller.signal);$('cloudDiagnosisResult').textContent=`${models[key].label}：HTTP ${result.httpStatus} / ${result.elapsedMs}ms。最小リクエストに応答。通常接続も再試行してください。`;}
- catch(e){$('cloudDiagnosisResult').textContent='最小リクエスト：'+e.message;if(e.code==='network_or_cors'&&$('cloudRoute').value==='direct')$('relayFallback').hidden=false;}
+ catch(e){$('cloudDiagnosisResult').textContent='最小リクエスト：'+e.message;if(!trialMode()&&e.code==='network_or_cors'&&$('cloudRoute').value==='direct')$('relayFallback').hidden=false;}
  finally{controller=null;busy=false;controls();}
 };
 
@@ -490,7 +498,7 @@ async function send(text,mode='normal'){
  const sec=(performance.now()-t)/1000,n=result.tokens;
  $('metrics').textContent=`応答全体 ${sec.toFixed(2)} 秒 / LLM ${result.trace.calls}回${typeof n==='number'?` / ${n} tokens`:''} / ${result.trace.intent}${result.trace.inference?.length?' / 入力 '+(result.trace.inference.at(-1).promptTokens??'不明')+'・再利用 '+(result.trace.inference.at(-1).cachedTokens??'不明')+' tokens':''}${result.trace.fallback?' / 代替応答':''}`;
  setStatus('会話できます。');if(voiceMode())speak(answer);
- }catch(e){reviewResult.status=controller.signal.aborted?'aborted':'error';reviewResult.error=String(e.message||e);reviewResult.attempts=e.attempts??null;reviewResult.httpStatus=e.status??null;if(controller.signal.aborted&&!voiceMode()&&restoreInput&&!$('message').value)$('message').value=text;if(!controller.signal.aborted){if(!$('message').value)$('message').value=text;userBubble.classList.add('failed-turn');const notice=document.createElement('div');notice.className='failed-note';notice.textContent='応答なし：入力を保持しています（再送可）';userBubble.append(notice);const entry=transcriptEntries.at(-1);if(entry?.role==='user')entry.status='failed';if(e.code==='network_or_cors'&&$('cloudRoute').value==='direct'){$('relayFallback').hidden=false;$('modelSelectionToggle').open=true;}if(e.status===503||e.status===429){$('cloudDiagnosisResult').textContent='会話リクエスト：'+e.message;showCloudBackup(current,e.message);}}console.error(e);setStatus(controller.signal.aborted?'生成を停止しました。':'生成エラー：'+(e.message||e),!controller.signal.aborted);pauseLive();}
+ }catch(e){reviewResult.status=controller.signal.aborted?'aborted':'error';reviewResult.error=String(e.message||e);reviewResult.attempts=e.attempts??null;reviewResult.httpStatus=e.status??null;if(controller.signal.aborted&&!voiceMode()&&restoreInput&&!$('message').value)$('message').value=text;if(!controller.signal.aborted){if(!$('message').value)$('message').value=text;userBubble.classList.add('failed-turn');const notice=document.createElement('div');notice.className='failed-note';notice.textContent='応答なし：入力を保持しています（再送可）';userBubble.append(notice);const entry=transcriptEntries.at(-1);if(entry?.role==='user')entry.status='failed';if(!trialMode()&&e.code==='network_or_cors'&&$('cloudRoute').value==='direct'){$('relayFallback').hidden=false;$('modelSelectionToggle').open=true;}if(e.status===503||(!trialMode()&&e.status===429)){$('cloudDiagnosisResult').textContent='会話リクエスト：'+e.message;showCloudBackup(current,e.message);}}console.error(e);setStatus(controller.signal.aborted?'生成を停止しました。':'生成エラー：'+(e.message||e),!controller.signal.aborted);pauseLive();}
  finally{if(reviewResult.status!=='committed'){for(const c of review.calls)if(c.status==='started')c.status=reviewResult.status;reviewResult.handoffAfter=directMode?null:dialogueState.handoff||null;reviewResult.lifecycle=['prepared',reviewResult.status,'released'];}endReview(reviewLog,review,{...reviewResult,seconds:(performance.now()-started)/1000,historyAfter:history.length/2});refreshReview();controller=null;busy=false;controls();if(restoreInput&&!voiceMode()&&!$('message').disabled&&(document.activeElement===document.body||document.activeElement===$('send')||document.activeElement===$('message')||document.activeElement===$('stop'))) $('message').focus({preventScroll:true});scheduleLive();}
 }
 function remember(user,answer){history.push({role:'user',content:user},{role:'assistant',content:answer});history=history.slice(-50);}

@@ -1,4 +1,4 @@
-// 利用者自身のキーで、Googleへ直接HTTPS通信する。共有キー・中継サービス・永続保存は使用しない。
+// BYOK直接・専用中継と、招待制試用API。試用のGoogleキーはWorkerのSecretだけで管理する。
 // 503のみ再試行する。429・認証エラーを連打しない。履歴やキーをエラーに含めない。
 const MODELS=new Set(['gemma-4-26b-a4b-it','gemma-4-31b-it']);
 const wait=(ms,signal)=>new Promise((resolve,reject)=>{
@@ -31,8 +31,9 @@ export function cloudEngine(getKey,meter,model,settings={},fetcher=fetch,sleeper
  return {backend:'google-gemma',exit:async()=>{stopped=true;},getNumThreads:()=>0,createChatCompletion:async options=>{
   const signal=options.abortSignal,key=getKey();if(stopped||!key)throw Error('APIキーを入力し、接続してください。');
   const body=providerBody(options,settings.thinking?.()||'MINIMAL');
-  const route=settings.route?.()==='relay'?'relay':'direct';
-  const url=route==='relay'?'https://alex-independent-research-044.exquisitedock512.chatgpt.site/api/gemma/'+model:'https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent';
+  const requested=settings.route?.(),route=requested==='trial'?'trial':requested==='relay'?'relay':'direct';
+  if(route==='trial'&&!settings.adultConfirmed?.())throw Error('成人の研究利用を確認してください。');
+  const url=route==='trial'?'https://alex-api-route-probe.me-super2006.workers.dev/trial/gemma/'+model:route==='relay'?'https://alex-independent-research-044.exquisitedock512.chatgpt.site/api/gemma/'+model:'https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent';
   const tries=options.singleAttempt?1:Math.min(10,Math.max(1,Number(settings.attempts?.())||10));
   const attempts=[];
   await sleeper(500,signal);
@@ -42,16 +43,18 @@ export function cloudEngine(getKey,meter,model,settings={},fetcher=fetch,sleeper
    const id=globalThis.crypto?.randomUUID?.()||String(Date.now())+'-'+Math.random();
    if(meter)await meter.start(id);
    const start=performance.now();let resp;
-   try{resp=await fetcher(url,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify(body),cache:'no-store',credentials:'omit',signal});}
+   try{resp=await fetcher(url,{method:'POST',headers:route==='trial'?{'Content-Type':'application/json','Authorization':'Bearer '+key}:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify(route==='trial'?{...body,adultConfirmed:true}:body),cache:'no-store',credentials:'omit',signal});}
    catch(e){if(signal?.aborted)throw e;throw Object.assign(Error(route==='direct'?'Googleの応答をブラウザで確認できませんでした（HTTP状態不明）。中継経路もお試しください。':'中継サーバーの応答を確認できませんでした（HTTP状態不明）。'),{code:'network_or_cors',attempts,route});}
    attempts.push({attempt:i+1,status:resp.status,ms:Math.round(performance.now()-start)});
    if(!resp.ok){
+    if(route==='trial'&&resp.status!==503){const msg=resp.status===429?'試用枠の上限または一時停止中です。自分のAPIキーを設定してください。':resp.status===403?'招待コードを確認してください。':'試用APIへの接続に失敗しました。';throw Object.assign(Error('HTTP '+resp.status+'：'+msg),{status:resp.status,attempts,code:'trial_error'});}
     if(resp.status!==503||i+1>=tries){let reason='';try{const e=(await resp.json()).error;const r=e?.details?.find(d=>['API_KEY_INVALID','API_KEY_SERVICE_BLOCKED','API_KEY_HTTP_REFERRER_BLOCKED','API_KEY_RESTRICTED'].includes(d?.reason))?.reason;reason=r||'';}catch{}throw safeError(resp.status,attempts,reason);}
     const header=resp.headers.get('retry-after'),seconds=header!==null?Number(header):NaN;
     const delay=Number.isFinite(seconds)?Math.max(3000,seconds*1000):3000;
     if(delay>60000)throw safeError(503,attempts);
     settings.onRetry?.(i+1,tries,delay);await sleeper(delay,signal);continue;
    }
+   if(route==='trial'){const n=resp.headers.get('X-Trial-Remaining');if(n!==null&&Number.isFinite(Number(n)))settings.onTrialRemaining?.(Number(n));}
    let data;try{data=await resp.json();}catch{throw Error('Googleから有効なJSON応答を取得できませんでした。');}
    const cand=data.candidates?.[0],u=data.usageMetadata||{};
    if(meter)await meter.complete(id,u.promptTokenCount);
