@@ -50,11 +50,11 @@ const fmt=n=>n.toLocaleString('ja-JP');
 function renderQuota(){
  const key=isCloud(current)?current:isCloud(selected())?selected():null;
  $('gemmaQuota').hidden=!(key&&(byokKey||trialMode()));if(!key)return;
- if(trialMode()){ $('quotaCaption').textContent='研究協力者向け試用枠（全員の本日使用回数）';$('quotaTokens').textContent=(trialRemaining===null?'—':180-trialRemaining)+' / 180 回';$('quotaRpm').textContent='残り '+(trialRemaining===null?'—':trialRemaining)+' 回';$('quotaRpd').textContent='20回/60秒';$('quotaNote').textContent=trialUpdated?'サーバー集計 '+trialUpdated+' 時点（日本時間・試行数）':'試用枠を確認中…';return;}
+ if(trialMode()){ $('quotaCaption').textContent='試用枠・本日の使用回数（全員）';$('quotaTokens').textContent=(trialRemaining===null?'—':180-trialRemaining)+' / 180 回';$('quotaRpm').textContent='API残量 '+(trialRemaining===null?'—':trialRemaining)+' / 180 回';$('quotaRpd').textContent='20回/60秒';$('quotaNote').textContent=trialUpdated?'サーバー集計 '+trialUpdated+' 時点（日本時間・試行数）':'試用枠を確認中…';return;}
  $('quotaCaption').textContent=`${models[key].label} · 入力トークン残り（直近60秒の推計）`;
  const q=quotaMeters[key].snapshot();$('quotaTokens').textContent=`${fmt(q.inputLeft)} / ${fmt(CAPS.input)}`;
- $('quotaRpm').textContent=`${fmt(q.rpmLeft)} / ${CAPS.rpm} 回（分）`;
- $('quotaRpd').textContent=`${fmt(q.rpdLeft)} / ${fmt(CAPS.rpd)} 回（日）`;
+ $('quotaRpm').textContent=`${fmt(q.rpmLeft)} / ${CAPS.rpm} 回（分・残り）`;
+ $('quotaRpd').textContent=`API残量 ${fmt(q.rpdLeft)} / ${fmt(CAPS.rpd)} 回（日）`;
  $('quotaNote').textContent='このセッションの推計（他アプリ分を除く）。回数は送信試行数。';
 }
 
