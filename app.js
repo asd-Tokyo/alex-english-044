@@ -64,7 +64,7 @@ let transcriptEntries=[], copyEpoch=0,reviewLog=newReview();
 
 const paramIds={formatOn:'rpFormatOn',styleOn:'rpStyleOn',supportOn:'rpSupportOn',topicOn:'rpTopicOn',styleNote:'rpStyleNote',supportNote:'rpSupportNote',words:'rpWords',sentence:'rpSentence',questions:'rpQuestions',streak:'rpStreak',reaction:'rpReaction',disclosure:'rpDisclosure',humor:'rpHumor',association:'rpAssociation',correction:'rpCorrection',repair:'rpRepair',support:'rpSupport',topicPolicy:'rpTopic',reuse:'rpReuse',expressions:'rpExpressions',temperature:'rpTemperature',history:'rpHistory'};
 const checkKeys=new Set(['formatOn','styleOn','supportOn','topicOn']);
-function researchDraft(){const params={};for(const [k,id] of Object.entries(paramIds))params[k]=checkKeys.has(k)?$(id).checked:$(id).value;return normalizeSettings({active:$('researchEnabled').checked,control:$('researchControl').value==='on',persona:$('researchPersona').value,personaText:$('researchPersonaText').value,base:$('researchBase').value,extra:$('researchExtra').value,paramsEnabled:$('researchUseParams').checked,params,revision:research.revision});}
+function researchDraft(){const params={};for(const [k,id] of Object.entries(paramIds))params[k]=checkKeys.has(k)?$(id).checked:$(id).value;return normalizeSettings({active:true,control:$('researchControl').value==='on',persona:$('researchPersona').value,personaText:$('researchPersonaText').value,base:$('researchBase').value,extra:$('researchExtra').value,paramsEnabled:$('researchUseParams').checked,params,revision:research.revision});}
 function researchPreview(){const v=researchDraft();$('researchPrompt').value=systemPrompt(v,$('level').value,$('topic').value);$('researchPromptBox').hidden=false;}
 function updateResearchUI(){
  $('personaField').hidden=$('researchPersona').value!=='custom';
@@ -73,10 +73,10 @@ function updateResearchUI(){
  if(!$('researchPromptBox').hidden)researchPreview();
 }
 function showResearch(){const v=research;const free=$('ragMode').value==='free';$('experimentBadge').hidden=!v.active||!free;$('experimentBadge').textContent=v.control?'研究 JS ON':'研究 JS OFF';
- $('researchStatus').textContent=!v.active?'従来の会話制御が有効です。':!free?'研究設定は保存されていますが、資料モードでは適用されません。':`適用済み #${v.revision} / JS ${v.control?'ON':'OFF'} / 人格 ${{alex:'標準Alex',none:'なし',custom:'自由設定'}[v.persona]} / パラメーター ${v.paramsEnabled?'ON':'OFF'}。次の応答から反映。`+(v.control&&v.persona!=='alex'?'（JSの定型人格応答は残ります。）':'');
+ $('researchStatus').textContent=!v.active?'標準Alex（JS ON）。変更内容は「設定を適用」で反映します。':!free?'研究設定は保存されていますが、資料モードでは適用されません。':`適用済み #${v.revision} / JS ${v.control?'ON':'OFF'} / 人格 ${{alex:'標準Alex',none:'なし',custom:'自由設定'}[v.persona]} / パラメーター ${v.paramsEnabled?'ON':'OFF'}。次の応答から反映。`+(v.control&&v.persona!=='alex'?'（JSの定型人格応答は残ります。）':'');
 }
-function setResearchFields(v){$('researchEnabled').checked=v.active;$('researchControl').value=v.control?'on':'off';$('researchPersona').value=v.persona;$('researchPersonaText').value=v.personaText;$('researchBase').value=v.base;$('researchExtra').value=v.extra;$('researchUseParams').checked=v.paramsEnabled;for(const [k,id] of Object.entries(paramIds)){if(checkKeys.has(k))$(id).checked=v.params[k];else $(id).value=String(v.params[k]);}updateResearchUI();}
-const researchFieldIds=['researchEnabled','researchControl','researchPersona','researchPersonaText','researchBase','researchExtra','researchUseParams','researchApply','researchReset',...Object.values(paramIds)];
+function setResearchFields(v){$('researchControl').value=v.control?'on':'off';$('researchPersona').value=v.persona;$('researchPersonaText').value=v.personaText;$('researchBase').value=v.base;$('researchExtra').value=v.extra;$('researchUseParams').checked=v.paramsEnabled;for(const [k,id] of Object.entries(paramIds)){if(checkKeys.has(k))$(id).checked=v.params[k];else $(id).value=String(v.params[k]);}updateResearchUI();}
+const researchFieldIds=['researchControl','researchPersona','researchPersonaText','researchBase','researchExtra','researchUseParams','researchApply','researchReset',...Object.values(paramIds)];
 const blockedResearch=()=>busy||preparing||!!recognition||tts||live;
 for(const id of researchFieldIds.filter(x=>!['researchApply','researchReset'].includes(x)))$(id).addEventListener('input',()=>{updateResearchUI();$('researchStatus').textContent='未適用の変更があります。「設定を適用」で反映します。';});
 $('researchApply').onclick=()=>{if(blockedResearch())return;research={...researchDraft(),revision:research.revision+1};showResearch();controls();};
@@ -180,7 +180,7 @@ function controls(){
  $('voicePanel').hidden=!audio;$('voiceSettings').hidden=!audio;$('rateControl').hidden=!audio;$('mic').hidden=!audio;
  $('chat').classList.toggle('text-mode',!audio);
  $('modeHint').textContent=audio?'音声と文字入力が使えます。Alexの応答を読み上げます。':'文字入力・文字応答のみ。マイクと自動読み上げは停止します。会話履歴はそのままです。';
- const locked=busy||preparing||!!recognition||tts||live;for(const id of researchFieldIds)$(id).disabled=locked;$('researchCompare').disabled=locked||!ready||!research.active||!$('teacherAdult').checked;$('researchRepeat').disabled=locked;
+ const locked=busy||preparing||!!recognition||tts||live;for(const id of researchFieldIds)$(id).disabled=locked;$('researchCompare').disabled=locked||!ready||!$('teacherAdult').checked;$('researchRepeat').disabled=locked;
  $('llamaConsent').hidden=selected()!=='llama';$('acceptLlama').disabled=locked||(ready&&current==='llama');
  for(const id of ['cached','download','cacheDownload','check','local','remove','unload','backend','threads','profile','file','reset','topic','level'])$(id).disabled=locked;
  document.querySelectorAll('input[name=model]').forEach(x=>x.disabled=locked);
@@ -313,8 +313,8 @@ function renderCompare(){
 }
 $('researchCompareSave').onclick=()=>{if(!compareReport)return;const url=URL.createObjectURL(new Blob([JSON.stringify(compareReport,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='alex-fixed-ab-'+compareReport.started.replace(/[:.]/g,'-')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);};
 $('researchCompare').onclick=async()=>{
- if(!ready||blockedResearch()||!research.active||!$('teacherAdult').checked)return;
- const cfg=normalizeSettings(research),level=$('level').value,repeats=Number($('researchRepeat').value)===3?3:1;compareReport={schema:'alex.fixed-ab.v1',version:'0.4.3',started:new Date().toISOString(),model:models[current].name,profile:activeConfig,settings:cfg,level,repeats,planned:fixedCases.length*2*repeats,records:[],status:'running'};busy=true;controller=new AbortController();controls();const signal=controller.signal;
+ if(!ready||blockedResearch()||!$('teacherAdult').checked)return;
+ const cfg=normalizeSettings({...research,active:true}),level=$('level').value,repeats=Number($('researchRepeat').value)===3?3:1;compareReport={schema:'alex.fixed-ab.v1',version:'0.4.3',started:new Date().toISOString(),model:models[current].name,profile:activeConfig,settings:cfg,level,repeats,planned:fixedCases.length*2*repeats,records:[],status:'running'};busy=true;controller=new AbortController();controls();const signal=controller.signal;
  try{for(let k=0;k<repeats;k++)for(const [i,[id,topic,pairs,input]] of fixedCases.entries()){
   const records=pairs.map(([user,answer])=>({user,answer,level,topic})),prior=records.flatMap(r=>[{role:'user',content:r.user},{role:'assistant',content:r.answer}]),last=records.at(-1)?.answer||'';
   for(const control of ((i+k)%2?[false,true]:[true,false])){if(signal.aborted)throw new DOMException('Stopped','AbortError');$('researchCompareStatus').textContent=`${compareReport.records.length+1}/${compareReport.planned} 実行中 / ${id} / JS ${control?'ON':'OFF'}`;const calls=[],t=performance.now(),settings={...cfg,control},entry={repetition:k+1,caseId:id,topic,prior,input,control,prompt:systemPrompt(settings,level,topic),calls};
