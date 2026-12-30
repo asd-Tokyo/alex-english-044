@@ -91,22 +91,38 @@ setResearchFields(research);showResearch();
 function showCloudControls(){
  const cloud=isCloud(selected());
  $('byokPanel').hidden=!cloud;$('cloudSwitchNote').hidden=!cloud;
- for(const id of ['byokKey','saveKey','clearKey','thinking','attempts','teacherAdult'])$(id).disabled=blockedResearch();
- $('keyStatus').textContent=byokKey?'キー設定済（セッション内）':'キー未設定';
+ for(const id of ['byokKey','cloudConnect','clearKey','thinking','attempts','teacherAdult'])$(id).disabled=blockedResearch();
+ $('keyStatus').textContent=$('byokKey').value.trim()?'キー入力済み。接続ボタンを押してください。':byokKey?'キー設定済（セッション内）':'APIキーを貼り付けて、そのまま接続を押してください。';if(!blockedResearch())$('cloudConnect').textContent='クラウドAIを接続して開始';
 }
 // タイトルのボタンは研究設定への移動だけを行い、表示・非表示の状態を持たない。
 $('researchJump').onclick=()=>{$('conversationConditions').open=true;$('researchPanel').open=true;$('researchPanel').scrollIntoView({block:'start',behavior:'smooth'});};
 $('teacherAdult').onchange=async()=>{if(!$('teacherAdult').checked){byokKey='';$('byokKey').value='';await dispose();resetChat();}controls();};
-$('saveKey').onclick=async()=>{if(!$('teacherAdult').checked){setStatus('先に18歳以上・研究利用を確認してください。',true);return;}const key=$('byokKey').value.trim();$('byokKey').value='';if(!key||/\s/.test(key)){setStatus('有効なAPIキーを貼り付けてください。',true);return;}if(isCloud(current))await dispose();byokKey=key;controls();setStatus('キーを設定しました。接続して開始してください。');};
+// キーの設定と接続は一つの操作。必須条件を満たさないときもボタンを無効化せず、理由を表示する。
+function cloudInput(){
+ const explain=(message,target)=>{setStatus(message,true);$('keyStatus').textContent=message;$(target).focus();return '';};
+ if(!$('teacherAdult').checked)return explain('18歳以上・研究利用の確認欄にチェックしてください。','teacherAdult');
+ const pending=$('byokKey').value.trim(),key=pending||byokKey;
+ if(!key)return explain('自分のGoogle APIキーを入力欄に貼り付けてください。','byokKey');
+ if(/\s/.test(key))return explain('APIキーに空白が含まれています。正しいキーを貼り付けてください。','byokKey');
+ return key;
+}
+async function adoptCloudKey(key){
+ if(key!==byokKey&&isCloud(current))await dispose();
+ byokKey=key;$('byokKey').value='';
+ $('keyStatus').textContent='キー設定済（セッション内）・接続を確認中…';
+}
+$('byokKey').addEventListener('input',()=>{if(!blockedResearch())showCloudControls();});
+$('byokKey').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();if(!blockedResearch())loadCloud();}});
+$('cloudConnect').onclick=()=>loadCloud();
 $('clearKey').onclick=async()=>{byokKey='';$('byokKey').value='';if(isCloud(current))await dispose();controls();setStatus('APIキーを消去しました。');};
 function makeCloud(key){return cloudEngine(()=>byokKey,quotaMeters[key],models[key].name,{thinking:()=>$('thinking').value,attempts:()=>$('attempts').value,onRetry:(done,total,ms)=>setStatus(`Google APIが混雑（503）。${ms/1000}秒後に再試行（${done+1}/${total}）…`)});}
 async function loadCloud(){
  const key=selected(),model=models[key];if(!isCloud(key))return;
- if(busy||!$('teacherAdult').checked||!byokKey){setStatus('成人・研究利用の確認と自分のAPIキーが必要です。',true);return;}
- busy=true;controller=new AbortController();controls();setStatus(model.label+'の接続を確認しています…');$('cloudBackup').hidden=true;$('cloudConversationError').hidden=true;
- try{const engineNew=makeCloud(key);await checkCloudStartup(engineNew,controller.signal);
+ if(blockedResearch())return;const apiKey=cloudInput();if(!apiKey)return;
+ busy=true;controller=new AbortController();controls();$('cloudConnect').textContent='接続確認中…';setStatus(model.label+'の接続を確認しています…');$('cloudBackup').hidden=true;$('cloudConversationError').hidden=true;
+ try{await adoptCloudKey(apiKey);const engineNew=makeCloud(key);await checkCloudStartup(engineNew,controller.signal);
  const continuing=isCloud(current)&&ready;await dispose();if(!continuing)resetChat();engine=engineNew;current=key;ready=true;activeConfig={profile:{...requestedProfile(),context:16384,normal:128,support:192,pairs:25,history:12000},threads:null,requestedThreads:'—',backend:'google-api'};$('ragMode').value='free';$('ragMode').dispatchEvent(new Event('change'));$(key+'Cache').textContent='API応答確認済み';$('benchResult').textContent='クラウド設定で測定できます。';setStatus(model.label+' 起動完了 / Google API / 推論 MINIMAL'+(continuing?' / 会話履歴を保持':''));$('modelSelectionToggle').open=false;$('conversationPractice').open=true;$('message').focus();}
- catch(e){setStatus('クラウド接続エラー：'+e.message,true);$('cloudDiagnosisResult').textContent='通常接続：'+e.message;$(key+'Cache').textContent='接続失敗';if(e.status===503||e.status===429){showCloudBackup(key,e.message);} }finally{controller=null;busy=false;controls();}
+ catch(e){setStatus('クラウド接続エラー：'+e.message,true);$('cloudDiagnosisResult').textContent='通常接続：'+e.message;$(key+'Cache').textContent='接続失敗';if(e.status===503||e.status===429){showCloudBackup(key,e.message);} }finally{controller=null;busy=false;controls();if($('status').classList.contains('error'))$('keyStatus').textContent=$('status').textContent;else if(ready&&isCloud(current))$('keyStatus').textContent='接続確認済み・キーはセッション内のみ';}
 }
 
 let backupKey='gemma31';
@@ -122,9 +138,9 @@ async function chooseBackup(){if(!byokKey||!$('teacherAdult').checked||blockedRe
 }
 $('cloudBackup').onclick=chooseBackup;$('cloudConversationBackup').onclick=chooseBackup;
 $('cloudDiagnosis').onclick=async()=>{
- const key=selected();if(!byokKey||!$('teacherAdult').checked||!isCloud(key)||blockedResearch())return;busy=true;controller=new AbortController();controls();
+ const key=selected();if(!isCloud(key)||blockedResearch())return;const apiKey=cloudInput();if(!apiKey)return;busy=true;controller=new AbortController();controls();
  $('cloudDiagnosisResult').textContent='最小リクエスト送信中：'+models[key].label;
- try{const result=await probeMinimal(makeCloud(key),controller.signal);$('cloudDiagnosisResult').textContent=`${models[key].label}：HTTP ${result.httpStatus} / ${result.elapsedMs}ms。最小リクエストに応答。通常接続も再試行してください。`;}
+ try{await adoptCloudKey(apiKey);const result=await probeMinimal(makeCloud(key),controller.signal);$('cloudDiagnosisResult').textContent=`${models[key].label}：HTTP ${result.httpStatus} / ${result.elapsedMs}ms。最小リクエストに応答。通常接続も再試行してください。`;}
  catch(e){$('cloudDiagnosisResult').textContent='最小リクエスト：'+e.message;}
  finally{controller=null;busy=false;controls();}
 };
@@ -179,7 +195,7 @@ function controls(){
  for(const id of ['lang','allowCloud','installSpeech','checkSpeech','autoSend'])$(id).disabled=!audio||live||preparing||!!recognition;
  $('allowCloud').disabled=!audio||$('lang').value==='auto'||live||preparing||!!recognition; $('installSpeech').disabled=!audio||busy||live||preparing||!!recognition||tts; $('voicePreview').disabled=!audio||busy||preparing||!!recognition||live; $('voiceSelect').disabled=!audio||tts||busy||preparing||!!recognition||live;
  $('diagLongAuto').disabled=locked; $('diagThemeAuto').disabled=locked; $('diagReferenceAuto').disabled=locked;$('diagFeedbackAuto').disabled=locked; $('bench').disabled=!ready||locked; $('releaseSpeech').disabled=locked||!asrReady; updateProfile();
- showCloudControls();updateModelSummary();renderQuota();const cloud=isCloud(selected());$('cloudDiagnosisPanel').hidden=!cloud;$('cloudDiagnosis').disabled=locked||!byokKey||!cloud;$('cloudBackup').disabled=locked||!byokKey;$('cloudConversationBackup').disabled=locked||!byokKey;if(!byokKey){$('cloudBackup').hidden=true;$('cloudConversationError').hidden=true;}$('cached').textContent=cloud?($('status').classList.contains('error')?'クラウドAIに再接続':'クラウドAIを接続して開始'):'保存済みモデルで開始';if(cloud){for(const id of ['download','cacheDownload','check','local','remove','file','backend','threads'])$(id).disabled=true;if(!byokKey||!$('teacherAdult').checked)$('cached').disabled=true;}if(isCloud(current))$('ragMode').disabled=true;if(!$('teacherAdult').checked){for(const id of ['cached','download','cacheDownload','local','check','send','start','mic','live'])$(id).disabled=true;}
+ showCloudControls();updateModelSummary();renderQuota();const cloud=isCloud(selected());$('cloudDiagnosisPanel').hidden=!cloud;$('cloudDiagnosis').disabled=locked||!cloud;$('cloudBackup').disabled=locked||!byokKey;$('cloudConversationBackup').disabled=locked||!byokKey;if(!byokKey){$('cloudBackup').hidden=true;$('cloudConversationError').hidden=true;}$('cached').hidden=cloud;$('cached').textContent='保存済みモデルで開始';if(cloud){for(const id of ['download','cacheDownload','check','local','remove','file','backend','threads'])$(id).disabled=true;}if(isCloud(current))$('ragMode').disabled=true;if(!$('teacherAdult').checked){for(const id of ['cached','download','cacheDownload','local','check','send','start','mic','live'])$(id).disabled=true;}
  $('voiceMode').textContent=!audio?'文字モード':live?'連続会話：ON（交互通話）': '連続会話：OFF';
 }
 function updateProfile(){const p=requestedProfile(),d=device(),n=threadCount(p,$('threads').value,d);$('profileBadge').textContent='・'+p.label;$('profileInfo').textContent=`${p.label} / RAM ${Number.isFinite(d.memory)?'約'+d.memory+'GB（参考値）':'不明'} / ctx ${p.context} / batch ${p.batch} / ${n}スレッド / 生成上限 ${p.normal}/${p.support} tokens（B2/C1自由会話 ${p.key==='low'?'128/128':'160/192'}） / 資料 ${p.evidence}B${p.key==='low'&&['standard','llama'].includes(selected())?' / 4GB級端末ではMiniまたはLiteを先に検証してください。':''}`;$('activeProfile').textContent=activeConfig?`稼働中：${activeConfig.profile.label} / ctx ${activeConfig.profile.context} / batch ${activeConfig.profile.batch} / ${activeConfig.threads}スレッド${activeConfig.profile.key!==p.key||activeConfig.requestedThreads!==$('threads').value||activeConfig.backend!==$('backend').value?'（設定変更は次回起動時）':''}`:'稼働中の設定：なし';if(isCloud(current))$('activeProfile').textContent='稼働中：Google API / ctx 比較用 '+activeConfig.profile.context+' / ローカルCPUスレッド不使用';}
@@ -189,7 +205,7 @@ async function lookup(){await setup();const list=await manager.getModels();for(c
 async function dispose(){ready=false;current='';activeConfig=null;$('benchResult').textContent='モデル起動後に測定できます。';if(engine){const old=engine;engine=null;await old.exit();}}
 function resetChat(){dialogueState=newState();freeRecords=[];rawSinceControl=false;reviewLog=newReview();$('reviewBox').hidden=true;$('reviewText').value='';$('reviewStatus').textContent='';refreshReview();$('dialogueTrace').textContent='まだ会話がありません。';sourceManager.reset();history=[];transcriptEntries=[];clearCopy();lastAnswer='';$('chat').replaceChildren();$('metrics').textContent='生成時間・トークン数：—';stopTTS();}
 function progress({loaded,total}){const el=$('progress');el.hidden=false;if(total>0){el.value=Math.min(100,100*loaded/total);setStatus(`取得中 ${Math.round(loaded/1e6)} / ${Math.round(total/1e6)} MB (${Math.floor(el.value)}%)`);}else{el.removeAttribute('value');setStatus(`取得中 ${Math.round(loaded/1e6)} MB`);}}
-async function load(kind){if(busy||!$('teacherAdult').checked)return;const key=selected(),m=models[key];if(m.cloud)return loadCloud();byokKey='';$('byokKey').value='';const file=$('file').files[0];
+async function load(kind){if(busy)return;const key=selected(),m=models[key];if(m.cloud)return loadCloud();if(!$('teacherAdult').checked)return;byokKey='';$('byokKey').value='';const file=$('file').files[0];
  if(key==='llama'&&!$('acceptLlama').checked){setStatus('Llamaの利用条件への同意が必要です。',true);return;}
  if(kind==='local'&&(!file||!file.name.toLowerCase().endsWith('.gguf'))){setStatus(`選択中の${m.label}には対応するGGUFファイルを指定してください。`,true);return;}
  if((kind==='download'||kind==='cacheDownload')&&!confirm(`${m.label} の未保存モデルは約${m.size}MB通信します。学校の一斉ダウンロードは避けてください。開始しますか？`))return;
