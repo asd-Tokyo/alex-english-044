@@ -1,3 +1,4 @@
+import {SEARCH_SYSTEM,searchWeb,sourcePrompt} from './web-search.js?v=0.4.5r9';
 import {createQuotaMeter,CAPS,QUOTA_KEY} from './quota.js?v=0.4.3r5';
 import {cloudEngine,checkCloudStartup,probeMinimal} from './cloud-gemma.js?v=0.4.4r5';
 import {defaults as legacyDefaults,normalizeSettings as legacyNormalize,systemPrompt as legacySystemPrompt,researchRequest,LEVEL_SETTINGS} from './research-config.js?v=0.4.4r6';
@@ -11,9 +12,9 @@ import {FIXED_PROMPT,chooseContext} from './context-window.js?v=0.4.2';
 import {newState,runTurn,classify} from './dialogue-engine.js?v=0.4.2';
 import {resolveProfile,threadCount,loadConfig,benchmarkSummary} from './performance.js?v=0.4.2';
 import {makePolicy,oldPolicy,enforceAnswer,inspectAnswer,speechSegments,comparisonCases,boundedHistory} from './conversation.js?v=0.4.2';
-import {makeChunks,retrieve,evidencePrompt,inert,sourceRefs,clipBytes} from './rag-core.js?v=0.4.2';
+import {makeChunks,retrieve,evidencePrompt,inert,sourceRefs,clipBytes} from './rag-core.js?v=0.4.5r9';
 import {initDiagnostics} from './diagnostics.js?v=0.4.2';
-import {initSources,formatRefs} from './sources.js?v=0.4.2';
+import {initSources,formatRefs} from './sources.js?v=0.4.5r9';
 const CDN='https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/';
 const models={
  lite:{label:'Qwen2.5 Lite',size:400,name:'Qwen2.5-0.5B-Instruct-Q4_K_M.gguf',repo:'Qwen2.5-0.5B-Instruct-GGUF'},
@@ -209,7 +210,7 @@ function controls(){
  $('voicePanel').hidden=!audio;$('voiceSettings').hidden=!audio;$('rateControl').hidden=!audio;$('mic').hidden=!audio;
  $('chat').classList.toggle('text-mode',!audio);
  $('modeHint').textContent=audio?'音声と文字入力が使えます。Alexの応答を読み上げます。':'文字入力・文字応答のみ。マイクと自動読み上げは停止します。会話履歴はそのままです。';
- const locked=busy||preparing||!!recognition||tts||live;for(const id of researchFieldIds)$(id).disabled=locked;$('researchCompare').disabled=locked||!ready||!$('teacherAdult').checked;$('researchRepeat').disabled=locked;$('researchConditions').disabled=locked;$('researchCases').disabled=locked;
+ const locked=busy||preparing||!!recognition||tts||live;$('webSearch').disabled=locked;$('webProvider').disabled=locked;for(const id of researchFieldIds)$(id).disabled=locked;$('researchCompare').disabled=locked||!ready||!$('teacherAdult').checked;$('researchRepeat').disabled=locked;$('researchConditions').disabled=locked;$('researchCases').disabled=locked;
  $('llamaConsent').hidden=selected()!=='llama';$('acceptLlama').disabled=locked||(ready&&current==='llama');
  for(const id of ['cached','download','cacheDownload','check','local','remove','unload','backend','threads','profile','file','reset','topic','level'])$(id).disabled=locked;
  document.querySelectorAll('input[name=model]').forEach(x=>x.disabled=locked);
@@ -254,7 +255,7 @@ async function load(kind){if(busy)return;const key=selected(),m=models[key];if(m
  const profile=requestedProfile(),threads=threadCount(profile,$('threads').value,device());
  await next.loadModel(source,loadConfig(profile,threads,gpu));if(signal.aborted)throw new DOMException('Stopped','AbortError');engine=next;next=null;ready=true;current=key;syncResearchModel(key,true);activeConfig={profile,threads:engine.getNumThreads(),requestedThreads:$('threads').value,backend:$('backend').value};$('benchResult').textContent='このモデル・設定で測定できます。';setStatus(`${m.label} 起動完了 / ${gpu?'WebGPU（指定）':'CPU指定'} / ${engine.getNumThreads()}スレッド`);$('cloudBackup').hidden=true;$('cloudConversationError').hidden=true;try{await lookup();}catch(e){console.warn(e);}
  }catch(e){console.error(e);if(next)try{await next.exit();}catch{}setStatus(signal.aborted?'起動を停止しました。':'起動エラー：'+(e.message||e),!signal.aborted);}finally{controller=null;busy=false;$('progress').hidden=true;controls();}}
-function bubble(role,text,refs=[]){const timestamp=localTimestamp(new Date());transcriptEntries.push({role,text,refs,timestamp});updateCopy();const box=document.createElement('article');box.className='bubble '+role;const who=document.createElement('div');who.className='who';who.textContent=role==='user'?'You':'Alex';const clock=document.createElement('time');clock.className='chat-timestamp';clock.dateTime=timestamp.iso;clock.textContent=timestamp.time;clock.title=timestamp.full;clock.setAttribute('aria-label',timestamp.full);who.append(' ',clock);const content=document.createElement('div');content.className='content';content.textContent=text;box.append(who,content);if(role==='assistant'){const b=document.createElement('button');b.type='button';b.textContent='▶ もう一度';b.onclick=()=>{if(!voiceMode()||busy||recognition||preparing)return;clearLiveTimer();speak(text);};box.append(b);sourceManager.appendRefs(box,refs);}$('chat').querySelector('.empty')?.remove();$('chat').append(box);$('chat').scrollTop=$('chat').scrollHeight;return box;}
+function bubble(role,text,refs=[]){const timestamp=localTimestamp(new Date());transcriptEntries.push({role,text,refs,timestamp});updateCopy();const box=document.createElement('article');box.className='bubble '+role;const who=document.createElement('div');who.className='who';who.textContent=role==='user'?'You':'Alex';const clock=document.createElement('time');clock.className='chat-timestamp';clock.dateTime=timestamp.iso;clock.textContent=timestamp.time;clock.title=timestamp.full;clock.setAttribute('aria-label',timestamp.full);who.append(' ',clock);const content=document.createElement('div');content.className='content';content.textContent=text;box.append(who,content);if(role==='assistant'){const b=document.createElement('button');b.type='button';b.textContent='▶ もう一度';b.onclick=()=>{if(!voiceMode()||busy||recognition||preparing)return;clearLiveTimer();speak(text);};box.append(b);if(refs.some(r=>r.kind==='web')){const d=document.createElement('details');d.className='answer-sources';d.open=true;const summary=document.createElement('summary');summary.textContent='検索で取得した参照元（回答の正確性は要確認）';d.append(summary);for(const r of refs){const row=document.createElement('div'),a=document.createElement('a');a.href=r.url;a.textContent='['+r.label+'] '+r.title;a.target='_blank';a.rel='noopener noreferrer';row.append(a);if(r.license){const c=document.createElement('a');c.href='https://creativecommons.org/licenses/by-sa/4.0/';c.target='_blank';c.rel='noopener noreferrer';c.textContent=' ／ Wikipedia contributors ／ '+r.license;row.append(c);}d.append(row);}box.append(d);}else sourceManager.appendRefs(box,refs);}$('chat').querySelector('.empty')?.remove();$('chat').append(box);$('chat').scrollTop=$('chat').scrollHeight;return box;}
 function chatOptions(key,instruction,prior,text){
  // All four selected Instruct GGUFs use their embedded chat templates (jinja:true).
  const turns=[...prior.map(x=>({...x})),{role:'user',content:text}];
@@ -449,10 +450,30 @@ $('researchCompare').onclick=async()=>{
 };
 
 function showTrace(trace){$('dialogueTrace').textContent=`意図: ${trace.intent} / フレーム: ${trace.frame} / 話題: ${trace.topic} / テーマ: ${trace.referenceMemory?`${trace.referenceMemory.focus||trace.theme?.label||'資料'}（資料セッション）`:`${trace.theme?.label||'—'} (${trace.theme?.turns??0}/10往復・${trace.theme?.reason||'—'})`} / 英語上限: ${trace.limit} / LLM ${trace.calls}回 / 一文の出所: ${trace.slotSource||'なし'}${trace.fallback?' / 代替応答':''}\n${trace.discourse?'談話: '+JSON.stringify(trace.discourse)+'\n':''}記憶: ${trace.referenceMemory?.retained??trace.memory?.retained??0}/内部記憶（API入力は最大25往復）${trace.referenceMemory?`（資料会話の確定ターン数・直近入力 ${trace.referenceMemory.included??0} 往復）`:''} / ${trace.memory?.known?.join(', ')||'—'}\n意味監査: ${JSON.stringify(trace.semantic??null)} / 対話行為: ${trace.acts?.join(',')||'—'} / 記憶根拠: ${trace.recallSource||'—'}\nハンドオフ: ${JSON.stringify(trace.handoff??null)}\n具体的反応: ${JSON.stringify(trace.feedback??null)} / ${trace.feedbackApplied||'—'} / モデル経路: ${trace.modelTier||'—'} / 文抽出: ${JSON.stringify(trace.salvage??null)}\n推論計測: ${JSON.stringify(trace.inference||[])}\n質問枠: ${trace.question||'なし'} / ${trace.questionType||'—'} / 展開: ${trace.branch||'—'}\n指示: ${trace.prompt||'JS処理'}\n${trace.attempts.map((a,i)=>`生成${i+1}: ${a.raw||'（空）'}\n検査: ${a.issues.join(', ')||'通過'}`).join('\n')}`;}
+// 検索ONのときは通常の会話制御・CEFR・人格から独立した経路を使用する。
+$('webSearch').onchange=()=>{const on=$('webSearch').checked;$('webSearchNotice').hidden=!on;$('message').maxLength=on?600:240;$('message').placeholder=on?'(入力例) 八戸えんぶりとは？':'(入力例) I like ramen.';};
+async function runWebAnswer(input,signal,calls){
+ const provider=$('webProvider').value;const t=performance.now();
+ const refs=await searchWeb(input,signal,fetch,provider);const searchMs=Math.round(performance.now()-t);
+ const options={messages:[{role:'system',content:SEARCH_SYSTEM},{role:'user',content:sourcePrompt(input,refs)}]};
+ const params={max_tokens:256,temperature:.2,top_p:.9,cache_prompt:false,stream:false};
+ const call=recordCall(calls,options,params),started=performance.now();
+ let result;try{result=await engine.createChatCompletion({...options,...params,abortSignal:signal});}catch(e){call.status='error';call.error=String(e.message||e);throw e;}
+ const answer=visibleAnswer(result.choices?.[0]?.message?.content,current);finishCall(call,result,answer,(performance.now()-started)/1000);
+ if(!answer)throw Error('検索回答を生成できませんでした。');
+ const trace={intent:'web-search',frame:'一般検索',topic:'Web',limit:'CEFR制限なし・生成上限256 tokens',calls:1,attempts:[{raw:answer,issues:[]}],fallback:false,slotSource:'web-model',prompt:SEARCH_SYSTEM,search:{provider:provider==='wiki'?'Wikipedia':'Purili',searchMs,refs},inference:[]};
+ return {answer,refs,trace};
+}
 async function send(text,mode='normal'){
- text=text.trim().slice(0,240);if(!ready||busy||recognition||preparing||!text)return;if(!$('teacherAdult').checked||isCloud(current)&&!byokKey){setStatus('研究利用の確認・APIキーが必要です。',true);return;}
+ text=text.trim().slice(0,$('webSearch').checked?600:240);if(!ready||busy||recognition||preparing||!text)return;if(!$('teacherAdult').checked||isCloud(current)&&!byokKey){setStatus('研究利用の確認・APIキーが必要です。',true);return;}
  clearLiveTimer();stopTTS();$('cloudConversationError').hidden=true;$('cloudBackup').hidden=true;const isFree=sourceManager.mode()==='free',settings=isFree&&research.active?normalizeSettings(research):null,rawMode=!!settings&&!settings.control,directMode=!!settings;if(settings)switchPersonaContext(settings);if(isFree&&!directMode&&rawSinceControl)restoreControlledState();busy=true;controller=new AbortController();controls();const userBubble=bubble('user',text);const restoreInput=!voiceMode()&&mode==='normal';const review=beginReview(reviewLog,{input:text,mode,level:$('level').value,topic:$('topic').value,sourceMode:sourceManager.mode(),model:models[current]?.name,config:activeConfig,previousHandoff:directMode?null:dialogueState.handoff||null,historyBefore:history.length/2,research:{active:!!settings,control:!rawMode,applied:settings,systemPrompt:settings?systemPrompt(settings,$('level').value,$('topic').value):null,promptProfile:settings?.profileId||null,scope:isFree?'free':'reference'}});const started=performance.now();let reviewResult={status:'aborted',reply:null,trace:null};
  try{
+ if($('webSearch').checked){
+   review.research.scope='web-search';review.research.systemPrompt=SEARCH_SYSTEM;review.research.cefrApplied=false;review.research.control=false;review.research.applied=null;
+   setStatus('インターネットを検索・回答中…');const r=await runWebAnswer(text,controller.signal,review.calls);
+   if(controller.signal.aborted)throw new DOMException('Stopped','AbortError');
+   bubble('assistant',r.answer,r.refs);showTrace(r.trace);reviewResult={status:'committed',reply:r.answer,trace:r.trace,refs:r.refs};$('metrics').textContent='Web検索・一般回答 / '+((performance.now()-started)/1000).toFixed(2)+'秒';setStatus('検索回答完了。参照元を確認できます。');if(voiceMode())speak(r.answer);return;
+ }
  const profile=activeConfig?.profile||requestedProfile();const recent=settings?freePrior():history.slice(-(sourceManager.mode()==='free'?Math.min(8,profile.pairs):profile.pairs)*2);
  // Meta-requests do not depend on RAG retrieval. Vocabulary in a reference is still handled via the reference.
  const intent=directMode?{id:'raw'}:classify(text,lastAnswer,mode);const ragMode=sourceManager.mode();

@@ -46,7 +46,7 @@ export function referenceContext(sources,query,{mode='grounded',intent='',start=
 export const inert=s=>String(s).replace(/<\|/g,'‹|').replace(/\|>/g,'|›').replace(/<\/?(?:start_of_turn|end_of_turn|think)>/gi,'[tag]').replace(/\[\/?INST\]/gi,'[tag]');
 export function evidencePrompt(hits){return hits.map((h,i)=>`[S${i+1}] ${inert(h.excerpt)}`).join('\n');}
 export function sourceRefs(hits){return hits.map((h,i)=>({label:`S${i+1}`,title:h.source.title,location:h.chunk.location||`抜粋 ${h.chunk.index}`,url:h.source.url||'',excerpt:h.excerpt,license:h.source.url?'Wikipedia contributors / CC BY-SA 4.0（抜粋・一部省略。個別の権利表示も確認）':'',accessed:h.source.accessed||''}));}
-export function formatRefs(refs){return refs.map(r=>`[${r.label}] ${r.title} — ${r.location}${r.url?'\n'+r.url+'\n'+r.license+'\nhttps://creativecommons.org/licenses/by-sa/4.0/ '+r.accessed:''}`).join('\n');}
+export function formatRefs(refs){return refs.map(r=>`[${r.label}] ${r.title} — ${r.location}${r.url?'\n'+r.url+(r.kind==='web'?'\n取得: '+r.accessed+(r.license?' / '+r.license:''):'\n'+r.license+'\nhttps://creativecommons.org/licenses/by-sa/4.0/ '+r.accessed):''}`).join('\n');}
 
 // Reading tasks are explicit commands, not lexical search queries. No model is needed
 // for extractive summaries or source-anchored comprehension questions.

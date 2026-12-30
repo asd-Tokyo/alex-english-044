@@ -1,5 +1,5 @@
 import {planReference} from './reference-dialogue.js?v=0.4.2';
-import {LIMITS,clean,makeChunks,referenceContext,evidencePrompt,sourceRefs,formatRefs,inert,readingRequest,extractiveSummary,readingQuiz,quizReply,practiceFallback,knownReadingReply} from './rag-core.js?v=0.4.2';
+import {LIMITS,clean,makeChunks,referenceContext,evidencePrompt,sourceRefs,formatRefs,inert,readingRequest,extractiveSummary,readingQuiz,quizReply,practiceFallback,knownReadingReply} from './rag-core.js?v=0.4.5r9';
 import {readFileParts} from './source-reader.js?v=0.4.2';
 export {formatRefs};
 export async function searchWikipedia(query,language='en'){
