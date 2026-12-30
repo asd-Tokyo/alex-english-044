@@ -1,0 +1,66 @@
+// 利用者自身のキーで、Googleへ直接HTTPS通信する。共有キー・中継サービス・永続保存は使用しない。
+// 503のみ再試行する。429・認証エラーを連打しない。履歴やキーをエラーに含めない。
+const MODELS=new Set(['gemma-4-26b-a4b-it','gemma-4-31b-it']);
+const wait=(ms,signal)=>new Promise((resolve,reject)=>{
+ if(signal?.aborted)return reject(new DOMException('Stopped','AbortError'));
+ const stop=()=>{clearTimeout(timer);reject(new DOMException('Stopped','AbortError'));};
+ const timer=setTimeout(()=>{signal?.removeEventListener('abort',stop);resolve();},ms);
+ signal?.addEventListener('abort',stop,{once:true});
+});
+const clamp=(x,min,max,d)=>Number.isFinite(Number(x))?Math.min(max,Math.max(min,Number(x))):d;
+export function providerBody(options,thinking='MINIMAL'){
+ const system=[],contents=[];
+ for(const m of options.messages||[]){
+  if(typeof m.content!=='string'||!['system','user','assistant'].includes(m.role))throw Error('会話形式が不正です。');
+  if(m.role==='system'){if(contents.length)throw Error('先頭の指示文が必要です。');system.push(m.content);continue;}
+  const role=m.role==='assistant'?'model':'user';
+  if(contents.at(-1)?.role===role)contents.at(-1).parts.push({text:m.content});
+  else contents.push({role,parts:[{text:m.content}]});
+ }
+ if(contents[0]?.role!=='user'||contents.at(-1)?.role!=='user')throw Error('会話の話者順が不正です。');
+ return {...(system.length?{systemInstruction:{parts:[{text:system.join('\n\n')}]}}:{}),contents,generationConfig:{temperature:clamp(options.temperature,0,1,.4),topP:clamp(options.top_p,0,1,.9),maxOutputTokens:Math.round(clamp(options.max_tokens,1,256,128))+(thinking==='HIGH'?512:0),thinkingConfig:{thinkingLevel:thinking==='HIGH'?'HIGH':'MINIMAL',includeThoughts:false}}};
+}
+function cleanText(v){return String(v||'').replace(/<\|channel>thought[\s\S]*?<channel\|>/gi,'').replace(/<think>[\s\S]*?<\/think>/gi,'').replace(/<\|channel>thought[\s\S]*$/i,'').replace(/<think>[\s\S]*$/i,'').replace(/<turn\|>/g,'').trim();}
+function safeError(status,attempts){
+ const msg=({400:'リクエストの設定を確認してください。',401:'APIキーの認証に失敗しました。',403:'キーの権限・モデル利用条件を確認してください。',404:'指定モデルを利用できません。',429:'APIの利用上限に達しました。時間を置いて再送してください。',503:'混雑しているようです。時間を置いて再試行してください。'})[status]||'Google APIへ接続できませんでした。';
+ return Object.assign(Error('HTTP '+status+'：'+msg),{status,attempts,code:status===503?'provider_unavailable':'provider_error'});
+}
+export function cloudEngine(getKey,meter,model,settings={},fetcher=fetch,sleeper=wait){
+ if(!MODELS.has(model))throw Error('未対応モデルです。');
+ let stopped=false;
+ return {backend:'google-gemma',exit:async()=>{stopped=true;},getNumThreads:()=>0,createChatCompletion:async options=>{
+  const signal=options.abortSignal,key=getKey();if(stopped||!key)throw Error('APIキーを入力し、接続してください。');
+  const body=providerBody(options,settings.thinking?.()||'MINIMAL');
+  const tries=options.singleAttempt?1:Math.min(10,Math.max(1,Number(settings.attempts?.())||10));
+  const attempts=[];
+  await sleeper(500,signal);
+  for(let i=0;i<tries;i++){
+   if(stopped||signal?.aborted)throw new DOMException('Stopped','AbortError');
+   if(meter?.snapshot().rpmLeft<=0)throw safeError(429,attempts);
+   const id=globalThis.crypto?.randomUUID?.()||String(Date.now())+'-'+Math.random();
+   if(meter)await meter.start(id);
+   const start=performance.now();let resp;
+   try{resp=await fetcher('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify(body),cache:'no-store',credentials:'omit',signal});}
+   catch(e){if(signal?.aborted)throw e;throw Error('Googleに接続できません。通信制限・ネットワークを確認してください。');}
+   attempts.push({attempt:i+1,status:resp.status,ms:Math.round(performance.now()-start)});
+   if(!resp.ok){
+    if(resp.status!==503||i+1>=tries)throw safeError(resp.status,attempts);
+    const header=resp.headers.get('retry-after'),seconds=header!==null?Number(header):NaN;
+    const delay=Number.isFinite(seconds)?Math.max(3000,seconds*1000):3000;
+    if(delay>60000)throw safeError(503,attempts);
+    settings.onRetry?.(i+1,tries,delay);await sleeper(delay,signal);continue;
+   }
+   let data;try{data=await resp.json();}catch{throw Error('Googleから有効なJSON応答を取得できませんでした。');}
+   const cand=data.candidates?.[0],u=data.usageMetadata||{};
+   if(meter)await meter.complete(id,u.promptTokenCount);
+   const text=cleanText((cand?.content?.parts||[]).filter(p=>!p.thought&&typeof p.text==='string').map(p=>p.text).join(''));
+   if(!text)throw Error('Gemmaの可視応答を取得できませんでした。');
+   return {choices:[{message:{content:text},finish_reason:cand.finishReason??null}],usage:{prompt_tokens:u.promptTokenCount??null,completion_tokens:u.candidatesTokenCount??null,prompt_tokens_details:{cached_tokens:u.cachedContentTokenCount??null},total_tokens:u.totalTokenCount??null},provider:{name:'Google Gemini API',model,modelVersion:data.modelVersion??null,thinkingLevel:body.generationConfig.thinkingConfig.thinkingLevel,thoughtTokenCount:u.thoughtsTokenCount??null,attempts}};
+  }
+ }};
+}
+export async function checkCloudStartup(engine,signal){return engine.createChatCompletion({messages:[{role:'system',content:'Reply only in one short English sentence.'},{role:'user',content:'Say hello.'}],max_tokens:32,temperature:0.1,top_p:0.9,abortSignal:signal});}
+export async function probeMinimal(engine,signal){
+ const t=performance.now(),r=await engine.createChatCompletion({messages:[{role:'user',content:'Say OK.'}],max_tokens:32,temperature:0.1,top_p:0.9,singleAttempt:true,abortSignal:signal});
+ return {httpStatus:200,elapsedMs:Math.round(performance.now()-t),promptTokens:r.usage.prompt_tokens};
+}
