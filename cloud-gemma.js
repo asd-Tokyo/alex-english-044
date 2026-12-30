@@ -21,8 +21,8 @@ export function providerBody(options,thinking='MINIMAL'){
  return {...(system.length?{systemInstruction:{parts:[{text:system.join('\n\n')}]}}:{}),contents,generationConfig:{temperature:clamp(options.temperature,0,1,.4),topP:clamp(options.top_p,0,1,.9),maxOutputTokens:Math.round(clamp(options.max_tokens,1,256,128))+(thinking==='HIGH'?512:0),thinkingConfig:{thinkingLevel:thinking==='HIGH'?'HIGH':'MINIMAL',includeThoughts:false}}};
 }
 function cleanText(v){return String(v||'').replace(/<\|channel>thought[\s\S]*?<channel\|>/gi,'').replace(/<think>[\s\S]*?<\/think>/gi,'').replace(/<\|channel>thought[\s\S]*$/i,'').replace(/<think>[\s\S]*$/i,'').replace(/<turn\|>/g,'').trim();}
-function safeError(status,attempts){
- const msg=({400:'リクエストの設定を確認してください。',401:'APIキーの認証に失敗しました。',403:'キーの権限・モデル利用条件を確認してください。',404:'指定モデルを利用できません。',429:'APIの利用上限に達しました。時間を置いて再送してください。',503:'混雑しているようです。時間を置いて再試行してください。'})[status]||'Google APIへ接続できませんでした。';
+function safeError(status,attempts,reason=''){
+ const msg=reason==='API_KEY_INVALID'?'APIキーが無効です。AI Studioで作成したキーを確認してください。':reason==='API_KEY_SERVICE_BLOCKED'||reason==='API_KEY_HTTP_REFERRER_BLOCKED'||reason==='API_KEY_RESTRICTED'?'APIキーのサービス・ウェブサイト制限を確認してください。':({400:'リクエストの設定を確認してください。',401:'APIキーの認証に失敗しました。',403:'キーの権限・モデル利用条件を確認してください。',404:'指定モデルを利用できません。',429:'APIの利用上限に達しました。時間を置いて再送してください。',502:'中継先からGoogleへの通信に失敗しました。時間を置いて再試行してください。',503:'混雑しているようです。時間を置いて再試行してください。'})[status]||'Google APIへ接続できませんでした。';
  return Object.assign(Error('HTTP '+status+'：'+msg),{status,attempts,code:status===503?'provider_unavailable':'provider_error'});
 }
 export function cloudEngine(getKey,meter,model,settings={},fetcher=fetch,sleeper=wait){
@@ -31,6 +31,8 @@ export function cloudEngine(getKey,meter,model,settings={},fetcher=fetch,sleeper
  return {backend:'google-gemma',exit:async()=>{stopped=true;},getNumThreads:()=>0,createChatCompletion:async options=>{
   const signal=options.abortSignal,key=getKey();if(stopped||!key)throw Error('APIキーを入力し、接続してください。');
   const body=providerBody(options,settings.thinking?.()||'MINIMAL');
+  const route=settings.route?.()==='relay'?'relay':'direct';
+  const url=route==='relay'?'https://alex-independent-research-044.exquisitedock512.chatgpt.site/api/gemma/'+model:'https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent';
   const tries=options.singleAttempt?1:Math.min(10,Math.max(1,Number(settings.attempts?.())||10));
   const attempts=[];
   await sleeper(500,signal);
@@ -40,11 +42,11 @@ export function cloudEngine(getKey,meter,model,settings={},fetcher=fetch,sleeper
    const id=globalThis.crypto?.randomUUID?.()||String(Date.now())+'-'+Math.random();
    if(meter)await meter.start(id);
    const start=performance.now();let resp;
-   try{resp=await fetcher('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify(body),cache:'no-store',credentials:'omit',signal});}
-   catch(e){if(signal?.aborted)throw e;throw Error('Googleに接続できません。通信制限・ネットワークを確認してください。');}
+   try{resp=await fetcher(url,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify(body),cache:'no-store',credentials:'omit',signal});}
+   catch(e){if(signal?.aborted)throw e;throw Object.assign(Error(route==='direct'?'Googleの応答をブラウザで確認できませんでした（HTTP状態不明）。中継経路もお試しください。':'中継サーバーの応答を確認できませんでした（HTTP状態不明）。'),{code:'network_or_cors',attempts,route});}
    attempts.push({attempt:i+1,status:resp.status,ms:Math.round(performance.now()-start)});
    if(!resp.ok){
-    if(resp.status!==503||i+1>=tries)throw safeError(resp.status,attempts);
+    if(resp.status!==503||i+1>=tries){let reason='';try{const e=(await resp.json()).error;const r=e?.details?.find(d=>['API_KEY_INVALID','API_KEY_SERVICE_BLOCKED','API_KEY_HTTP_REFERRER_BLOCKED','API_KEY_RESTRICTED'].includes(d?.reason))?.reason;reason=r||'';}catch{}throw safeError(resp.status,attempts,reason);}
     const header=resp.headers.get('retry-after'),seconds=header!==null?Number(header):NaN;
     const delay=Number.isFinite(seconds)?Math.max(3000,seconds*1000):3000;
     if(delay>60000)throw safeError(503,attempts);
@@ -55,7 +57,7 @@ export function cloudEngine(getKey,meter,model,settings={},fetcher=fetch,sleeper
    if(meter)await meter.complete(id,u.promptTokenCount);
    const text=cleanText((cand?.content?.parts||[]).filter(p=>!p.thought&&typeof p.text==='string').map(p=>p.text).join(''));
    if(!text)throw Error('Gemmaの可視応答を取得できませんでした。');
-   return {choices:[{message:{content:text},finish_reason:cand.finishReason??null}],usage:{prompt_tokens:u.promptTokenCount??null,completion_tokens:u.candidatesTokenCount??null,prompt_tokens_details:{cached_tokens:u.cachedContentTokenCount??null},total_tokens:u.totalTokenCount??null},provider:{name:'Google Gemini API',model,modelVersion:data.modelVersion??null,thinkingLevel:body.generationConfig.thinkingConfig.thinkingLevel,thoughtTokenCount:u.thoughtsTokenCount??null,attempts}};
+   return {choices:[{message:{content:text},finish_reason:cand.finishReason??null}],usage:{prompt_tokens:u.promptTokenCount??null,completion_tokens:u.candidatesTokenCount??null,prompt_tokens_details:{cached_tokens:u.cachedContentTokenCount??null},total_tokens:u.totalTokenCount??null},provider:{name:'Google Gemini API',route,model,modelVersion:data.modelVersion??null,thinkingLevel:body.generationConfig.thinkingConfig.thinkingLevel,thoughtTokenCount:u.thoughtsTokenCount??null,attempts}};
   }
  }};
 }

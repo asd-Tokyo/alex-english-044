@@ -83,3 +83,14 @@ details:not([open])>summary{min-height:26px;padding:3px 0!important;line-height:
 .adult-confirm input{width:17px;height:17px;flex:none}
 #byokKey{flex:1;min-width:12rem}
 #keyStatus{font-size:12px}
+
+/* 初回の必須確認は全テーマで目立たせる。色だけでなく言葉と大きなチェック欄で案内する。 */
+.adult-gate{position:relative;margin:10px 0 7px;padding:11px 14px;background:#f5ff60;color:#18200b;border:2px solid #a6b921;border-radius:10px;box-shadow:0 0 0 3px rgba(204,232,35,.14)}
+.adult-gate .adult-gate-lead{display:flex;flex-wrap:wrap;gap:3px 10px;align-items:baseline;font-size:13px;line-height:1.5}
+.adult-gate .adult-gate-lead strong{font-size:14px;letter-spacing:.025em;color:#18200b}
+.adult-gate .adult-confirm{display:flex;gap:10px;align-items:center;font-size:16px;font-weight:750;line-height:1.45;color:#17210b;margin:6px 0 3px;cursor:pointer;min-height:28px}
+.adult-gate .adult-confirm input{appearance:auto;accent-color:#365a15;width:23px;height:23px;min-width:23px;flex:none;margin:0}
+.adult-gate .adult-confirm input:focus-visible{outline:3px solid #214b83;outline-offset:4px}
+.adult-gate .adult-gate-hint{font-size:13px!important;line-height:1.5;margin:3px 0 0!important;color:#18200b!important}
+.adult-gate:has(input:checked){background:#d6f4c7;border-color:#6ca44d;box-shadow:none}
+@media(max-width:480px){.adult-gate{padding:10px 12px}.adult-gate .adult-confirm{font-size:15px}.adult-gate .adult-gate-lead{gap:2px 8px}}
