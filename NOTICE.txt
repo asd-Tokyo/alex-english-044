@@ -51,3 +51,12 @@ https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use
 PDF.js CDN distribution: jsDelivr; fallback: unpkg (same version).
 https://www.jsdelivr.com/
 https://unpkg.com/
+
+Kokoro-82M v1.0 / kokoro-js 1.2.1 — Apache-2.0
+https://github.com/hexgrad/kokoro
+https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX
+Phonemizer (dependency of kokoro-js) and its own dependencies:
+https://github.com/xenova/phonemizer
+Whisper English-only weights — see individual model cards:
+https://huggingface.co/onnx-community/whisper-tiny.en
+https://huggingface.co/onnx-community/whisper-base.en

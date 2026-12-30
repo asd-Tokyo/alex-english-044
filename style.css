@@ -94,3 +94,9 @@ details:not([open])>summary{min-height:26px;padding:3px 0!important;line-height:
 .adult-gate .adult-gate-hint{font-size:13px!important;line-height:1.5;margin:3px 0 0!important;color:#18200b!important}
 .adult-gate:has(input:checked){background:#d6f4c7;border-color:#6ca44d;box-shadow:none}
 @media(max-width:480px){.adult-gate{padding:10px 12px}.adult-gate .adult-confirm{font-size:15px}.adult-gate .adult-gate-lead{gap:2px 8px}}
+
+/* 音声エンジンは開いているときだけ読みやすく表示する。 */
+#voiceSettings label{font-size:13px}
+#voiceSettings select{max-width:100%;font-size:13px}
+#ttsStatus,#ttsEngineNote,#asrStatus{font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+#voiceSettings hr{border:0;border-top:1px solid var(--line);margin:10px 0}

@@ -223,7 +223,8 @@ function controls(){
  $('live').textContent=live?'■ 連続音声会話を終了':'連続音声会話を開始';
  $('live').setAttribute('aria-pressed',String(live));
  for(const id of ['lang','allowCloud','installSpeech','checkSpeech','autoSend'])$(id).disabled=!audio||live||preparing||!!recognition;
- $('allowCloud').disabled=!audio||$('lang').value==='auto'||live||preparing||!!recognition; $('installSpeech').disabled=!audio||busy||live||preparing||!!recognition||tts; $('voicePreview').disabled=!audio||busy||preparing||!!recognition||live; $('voiceSelect').disabled=!audio||tts||busy||preparing||!!recognition||live;
+ $('allowCloud').disabled=!audio||usesWhisper()||live||preparing||!!recognition; $('installSpeech').disabled=!audio||busy||live||preparing||!!recognition||tts; $('voicePreview').disabled=!audio||busy||preparing||!!recognition||live||tts; $('voiceSelect').disabled=!audio||tts||busy||preparing||!!recognition||live;
+ $('voicePreviewStop').disabled=!audio||!tts;$('ttsEngine').disabled=!audio||locked;$('releaseTTS').hidden=$('ttsEngine').value!=='kokoro';$('releaseTTS').disabled=locked||!kokoroReady;
  $('diagLongAuto').disabled=locked; $('diagThemeAuto').disabled=locked; $('diagReferenceAuto').disabled=locked;$('diagFeedbackAuto').disabled=locked; $('bench').disabled=!ready||locked; $('releaseSpeech').disabled=locked||!asrReady; updateProfile();
  if(ready)$('sendHint').textContent='';showCloudControls();updateModelSummary();renderQuota();const cloud=isCloud(selected());$('cloudDiagnosisPanel').hidden=!cloud;$('cloudDiagnosis').disabled=locked||!cloud;$('cloudBackup').disabled=locked||!byokKey;$('cloudConversationBackup').disabled=locked||!byokKey;if(!byokKey){$('cloudBackup').hidden=true;$('cloudConversationError').hidden=true;}$('cached').hidden=cloud;$('cached').textContent='保存済みモデルで開始';if(cloud){for(const id of ['download','cacheDownload','check','local','remove','file','backend','threads'])$(id).disabled=true;}if(isCloud(current))$('ragMode').disabled=true;if(!$('teacherAdult').checked){for(const id of ['cached','download','cacheDownload','local','check','mic','live'])$(id).disabled=true;}
  $('voiceMode').textContent=!audio?'文字モード':live?'連続会話：ON（交互通話）': '連続会話：OFF';
@@ -494,47 +495,129 @@ async function send(text,mode='normal'){
 }
 function remember(user,answer){history.push({role:'user',content:user},{role:'assistant',content:answer});history=history.slice(-50);}
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-const voiceSupported=()=>$('lang').value==='auto'?!!(navigator.mediaDevices?.getUserMedia&&window.MediaRecorder&&window.AudioContext&&window.Worker):!!SR;
-function refreshVoices(){const select=$('voiceSelect'),prev=select.value;select.replaceChildren();const add=(value,text)=>{const o=document.createElement('option');o.value=value;o.textContent=text;select.append(o);};add('','自動選択（端末内）');for(const v of window.speechSynthesis?.getVoices()||[])if(v.localService&&/^en/i.test(v.lang))add(v.voiceURI,`${v.name} (${v.lang})`);if([...select.options].some(o=>o.value===prev))select.value=prev;}
+// 端末の軽量な認識と、より高精度な英語用Whisperを別々に選べるようにする。
+const whisperLabels={auto:'Whisper Tiny（日英自動・約41MB）',tinyEn:'Whisper Tiny.en（英語・約41MB）',baseEn:'Whisper Base.en（英語・約77MB）'};
+const usesWhisper=()=>Object.hasOwn(whisperLabels,$('lang').value);
+const voiceSupported=()=>usesWhisper()?!!(navigator.mediaDevices?.getUserMedia&&window.MediaRecorder&&window.AudioContext&&window.Worker):!!SR;
+// Kokoroの英米音声は話者別に比較できる。端末音声はインストール済みのものだけ表示。
+const kokoroVoices=[['am_michael','Michael（米国・男性）'],['am_adam','Adam（米国・男性）'],['af_heart','Heart（米国・女性）'],['af_bella','Bella（米国・女性）'],['bm_george','George（英国・男性）'],['bf_emma','Emma（英国・女性）']];
+const savedVoice={native:'',kokoro:'am_michael'};
+function refreshVoices(){
+ const select=$('voiceSelect'),mode=$('ttsEngine').value;select.replaceChildren();
+ const add=(value,text)=>{const o=document.createElement('option');o.value=value;o.textContent=text;select.append(o);};
+ if(mode==='kokoro')for(const [id,name] of kokoroVoices)add(id,name);
+ else{
+  add('','自動選択（端末内）');
+  const voices=(window.speechSynthesis?.getVoices()||[]).filter(v=>v.localService&&/^en/i.test(v.lang));
+  for(const v of voices)add(v.voiceURI,`${v.name} (${v.lang})`);
+ }
+ if([...select.options].some(o=>o.value===savedVoice[mode]))select.value=savedVoice[mode];
+}
 window.speechSynthesis?.addEventListener('voiceschanged',refreshVoices);refreshVoices();
-$('voicePreview').onclick=()=>{if(voiceMode()&&!busy&&!recognition&&!preparing&&!live)speak('Hello! I am Alex. Nice to meet you.');};
-$('lang').onchange=()=>{controls();$('asrStatus').textContent=$('lang').value==='auto'?(asrReady?'Whisper準備完了。':'日英自動：初回のみ音声モデルの取得が必要です。'):'ブラウザ音声認識：言語を固定。端末内が使えない場合は外部認識の許可が必要です。';};
+$('voiceSelect').onchange=()=>{savedVoice[$('ttsEngine').value]=$('voiceSelect').value;};
+$('ttsEngine').onchange=()=>{stopTTS();if($('ttsEngine').value==='native')closeKokoro();refreshVoices();$('ttsEngineNote').textContent=$('ttsEngine').value==='kokoro'?'自然な英米音声。モデル約92MB＋ライブラリを初回取得（無料・端末内）。試聴で準備できます。端末によっては読み上げ開始まで時間がかかります。':'追加モデル不要。端末にインストール済みの英語音声から選択できます。';$('ttsStatus').textContent='';controls();};
+$('voicePreview').onclick=()=>{if(voiceMode()&&!busy&&!recognition&&!preparing&&!live)speak('Hello! I am Alex. Nice to meet you. What do you like to do in your free time?');};
+$('voicePreviewStop').onclick=()=>{pauseLive();stopTTS();$('ttsStatus').textContent='読み上げを停止しました。';voiceStatus('読み上げを停止しました。');};
+$('lang').onchange=()=>{if(asrReady&&asrModel!==$('lang').value)closeASR();if(usesWhisper())$('allowCloud').checked=false;controls();$('asrStatus').textContent=usesWhisper()?(asrReady?'準備完了：'+whisperLabels[$('lang').value]:whisperLabels[$('lang').value]+'：初回にモデルとライブラリの取得が必要です。'):'ブラウザ認識：端末内言語パックを優先。未対応の場合は外部認識の明示的な許可が必要です。';};
 function logVoice(message){const el=$('voiceLog');el.textContent=(el.textContent+`[${new Date().toLocaleTimeString()}] ${message}\n`).split('\n').slice(-45).join('\n');}
 function voiceStatus(message){$('voiceStatus').textContent=message;logVoice(message);}
 function clearLiveTimer(){clearTimeout(liveTimer);liveTimer=null;}
 function pauseLive(){live=false;clearLiveTimer();controls();}
 function scheduleLive(){clearLiveTimer();if(!voiceMode()||!live||!ready||busy||tts||recognition||preparing)return;liveTimer=setTimeout(()=>{liveTimer=null;if(voiceMode()&&live&&!busy&&!tts&&!recognition&&!preparing&&ready)mic(true);},500);}
-function stopTTS(){speechEpoch++;tts=false;utterance=null;window.speechSynthesis?.cancel();controls();}
-function speak(text){
+// 音声合成・再生を一つのライフサイクルにまとめ、半二重会話中のマイク再開を保証する。
+let kokoroWorker=null,kokoroReady=false,kokoroPending=null,kokoroId=0,kokoroContext=null,kokoroSource=null;
+function closeKokoro(reason='音声合成を中止しました。'){
+ if(kokoroPending){const p=kokoroPending;kokoroPending=null;clearTimeout(p.timer);p.reject(Error(reason));}
+ kokoroWorker?.terminate();kokoroWorker=null;kokoroReady=false;
+}
+function callKokoro(type,extra={}){
+ if(kokoroPending)throw Error('読み上げ処理中です。');
+ if(!kokoroWorker){
+  kokoroWorker=new Worker(new URL('tts-worker.js?v=0.4.5r10',document.baseURI),{type:'module'});
+  kokoroWorker.onmessage=({data:m})=>{
+   const p=kokoroPending;if(!p||m.id!==p.id)return;
+   if(m.type==='progress'){const progress=Number.isFinite(m.progress)?Math.round(m.progress)+'%':'';$('ttsStatus').textContent='Kokoro準備：'+(m.file||m.status||'')+' '+progress;return;}
+   kokoroPending=null;clearTimeout(p.timer);m.type==='error'?p.reject(Error(m.message)):p.resolve(m);
+  };
+  kokoroWorker.onerror=e=>closeKokoro(e.message||'Kokoro起動失敗');
+ }
+ const id=++kokoroId;return new Promise((resolve,reject)=>{
+  const timer=setTimeout(()=>closeKokoro('Kokoroの処理がタイムアウトしました。'),type==='prepare'?600000:90000);
+  kokoroPending={id,resolve,reject,timer};try{kokoroWorker.postMessage({id,type,...extra});}catch(e){closeKokoro(e.message);}
+ });
+}
+$('releaseTTS').onclick=()=>{if(busy||preparing||recognition||tts||live)return;closeKokoro();$('ttsStatus').textContent='メモリを解放しました（取得済みファイルは再利用します）。';controls();};
+function stopTTS(){
+ speechEpoch++;tts=false;utterance=null;window.speechSynthesis?.cancel();
+ if(kokoroPending)closeKokoro();
+ if(kokoroSource){try{kokoroSource.stop();}catch{}kokoroSource=null;}
+ if(kokoroContext){kokoroContext.close().catch(()=>{});kokoroContext=null;}
+ controls();
+}
+function nativePart(part,voice,epoch){
+ return new Promise((resolve,reject)=>{
+  if(epoch!==speechEpoch||!voiceMode()){resolve();return;}
+  const u=new SpeechSynthesisUtterance(part.text);utterance=u;u.voice=voice;u.lang=voice.lang;u.rate=Number($('rate').value);
+  u.onstart=()=>{if(epoch===speechEpoch)voiceStatus('Alexが発話中：'+voice.name);};
+  u.onend=resolve;u.onerror=e=>reject(Error(e.error));speechSynthesis.speak(u);
+ });
+}
+async function kokoroPart(part,epoch){
+ if(!kokoroReady){
+  voiceStatus('Kokoroを準備中…（初回モデル取得）');$('ttsStatus').textContent='Kokoro準備中…';
+  await callKokoro('prepare');if(epoch!==speechEpoch)return;
+  kokoroReady=true;
+ }
+ const began=performance.now();voiceStatus('Kokoroで音声を生成中…');
+ const res=await callKokoro('generate',{text:part.text,voice:$('voiceSelect').value,speed:Number($('rate').value)});
+ if(epoch!==speechEpoch)return;
+ if(!res.audio?.length||!Number.isFinite(res.rate)||res.rate<=0)throw Error('音声波形を取得できませんでした。');
+ const ctx=kokoroContext;if(!ctx)throw Error('音声出力が停止されました。');
+ await Promise.race([ctx.resume(),new Promise((_,reject)=>setTimeout(()=>reject(Error('音声再生が許可されていません。試聴ボタンで再開してください。')),4000))]);
+ if(epoch!==speechEpoch)return;
+ const buffer=ctx.createBuffer(1,res.audio.length+Math.round(res.rate*.15),res.rate);buffer.copyToChannel(res.audio,0); // 語尾に150msの余白
+ const node=ctx.createBufferSource();kokoroSource=node;node.buffer=buffer;node.connect(ctx.destination);
+ $('ttsStatus').textContent=`Kokoro / 生成 ${((performance.now()-began)/1000).toFixed(2)}秒 / 音声 ${(res.audio.length/res.rate).toFixed(2)}秒`;
+ voiceStatus('Alexが発話中：Kokoro '+$('voiceSelect').selectedOptions[0].textContent);
+ await new Promise((resolve,reject)=>{node.onended=resolve;try{node.start();}catch(e){reject(e);}});
+ if(kokoroSource===node)kokoroSource=null;
+}
+async function speak(text){
  if(!voiceMode())return;
- clearLiveTimer();stopTTS();
- if(!window.speechSynthesis){voiceStatus('読み上げ非対応。');pauseLive();return;}
- const voices=speechSynthesis.getVoices().filter(v=>v.localService),en=voices.filter(v=>/^en/i.test(v.lang)),ja=voices.filter(v=>/^ja/i.test(v.lang));
- const english=en.find(v=>v.voiceURI===$('voiceSelect').value)||en.find(v=>/^en[-_]US/i.test(v.lang))||en[0];
- const japanese=ja.find(v=>/^ja[-_]JP/i.test(v.lang))||ja[0];
- if(!english){voiceStatus('端末内の英語音声が見つかりません。端末設定で英語音声を追加してください。');pauseLive();return;}
- const parts=speechSegments(text),missingJa=parts.some(p=>p.lang==='ja')&&!japanese;
- const queue=parts.map(p=>({...p,voice:p.lang==='ja'?japanese:english})).filter(p=>p.voice);
- if(missingJa)logVoice('端末内の日本語音声がないため日本語部分は文字表示のみです。');
- if(!queue.length){scheduleLive();return;}
- const epoch=speechEpoch;tts=true;controls();let index=0;
- function next(){if(epoch!==speechEpoch||!voiceMode())return;
-  if(index>=queue.length){tts=false;utterance=null;voiceStatus(missingJa?'Alexの発話が終了しました（日本語は文字表示のみ）。':'Alexの発話が終了しました。');controls();scheduleLive();return;}
-  const part=queue[index++];try{const u=new SpeechSynthesisUtterance(part.text);utterance=u;u.voice=part.voice;u.lang=part.voice.lang;u.rate=Number($('rate').value);
-  u.onstart=()=>{if(epoch===speechEpoch)voiceStatus(`Alexが発話中：${part.voice.name}`);};
-  u.onend=()=>{if(epoch===speechEpoch)next();};
-  u.onerror=e=>{if(epoch!==speechEpoch)return;stopTTS();pauseLive();voiceStatus('読み上げエラー：'+e.error);};
-  speechSynthesis.speak(u);}catch(e){stopTTS();pauseLive();voiceStatus('読み上げエラー：'+e.message);}
- }next();
+ clearLiveTimer();stopTTS();const epoch=speechEpoch;
+ const useKokoro=$('ttsEngine').value==='kokoro';
+ try{
+  if(useKokoro){
+   if(!window.AudioContext||!window.Worker)throw Error('Kokoroはこのブラウザに対応していません。');
+   // ユーザー操作による再生許可を早めに確保する（モデル取得後に再生開始）。
+   kokoroContext=new AudioContext();kokoroContext.resume().catch(()=>{});
+  }
+  const voices=(window.speechSynthesis?.getVoices()||[]).filter(v=>v.localService),en=voices.filter(v=>/^en/i.test(v.lang)),ja=voices.filter(v=>/^ja/i.test(v.lang));
+  const english=en.find(v=>v.voiceURI===$('voiceSelect').value)||en.find(v=>/enhanced|premium|natural/i.test(v.name)&&/^en[-_]US/i.test(v.lang))||en.find(v=>/^en[-_]US/i.test(v.lang))||en[0];
+  const japanese=ja.find(v=>/^ja[-_]JP/i.test(v.lang))||ja[0];
+  const parts=speechSegments(text),missingJa=parts.some(p=>p.lang==='ja')&&!japanese;
+  if(!useKokoro&&parts.some(p=>p.lang!=='ja')&&!english)throw Error('端末内の英語音声がありません。Kokoroを選ぶか、端末設定で英語音声を追加してください。');
+  tts=true;controls();
+  if(missingJa)logVoice('日本語部分は文字表示のみ（端末内の日本語音声なし）。');
+  for(const part of parts){
+   if(epoch!==speechEpoch||!voiceMode())return;
+   if(part.lang==='ja'){if(japanese)await nativePart(part,japanese,epoch);}
+   else if(useKokoro)await kokoroPart(part,epoch);
+   else await nativePart(part,english,epoch);
+  }
+  if(epoch!==speechEpoch)return;
+  tts=false;utterance=null;if(kokoroContext){kokoroContext.close().catch(()=>{});kokoroContext=null;}
+  voiceStatus(missingJa?'Alexの発話が終了しました（日本語は文字表示のみ）。':'Alexの発話が終了しました。');controls();scheduleLive();
+ }catch(e){if(epoch!==speechEpoch)return;stopTTS();pauseLive();$('ttsStatus').textContent='読み上げエラー：'+e.message;voiceStatus('読み上げエラー：'+e.message+'（読み上げエンジンを切り替えて再試行できます）');}
 }
 async function localState(lang){if(!SR)return 'unsupported';const r=new SR();if(!('processLocally'in r)||typeof SR.available!=='function')return 'unsupported';try{return await Promise.race([SR.available({langs:[lang],processLocally:true}),new Promise(resolve=>setTimeout(()=>resolve('unknown'),3500))]);}catch(e){logVoice('端末内認識の確認に失敗：'+e.message);return 'unknown';}}
 const recognitionErrors={'not-allowed':'マイクが許可されていません。Chromeのサイト設定とmacOSのマイク権限を確認してください。','service-not-allowed':'音声認識サービスが許可されていません。ブラウザや学校の管理設定を確認してください。','audio-capture':'マイクが見つからないか使用できません。入力装置を確認してください。','network':'外部音声認識への通信に失敗しました。接続や学校のネットワーク制限を確認してください。','no-speech':'音声を検出できませんでした。もう一度話してください。','language-not-supported':'認識言語が非対応、または端末内言語パックが未準備です。','aborted':'音声認識を中止しました。'};
 function cancelMic(){micEpoch++;if(asrPending&&preparing){closeASR();$('asrStatus').textContent='準備を中止しました。';}clearTimeout(micTimer);micTimer=null;const r=recognition;recognition=null;$('micLevel').value=0;$('micLevelText').textContent='停止中';stopMicNow=null;preparing=false;if(r)try{r.abort();}catch{}controls();}
-let asrWorker=null,asrReady=false,asrId=0,asrPending=null;
-function closeASR(reason='音声処理を中止しました。'){if(asrPending){const p=asrPending;asrPending=null;clearTimeout(p.timer);p.reject(Error(reason));}asrWorker?.terminate();asrWorker=null;asrReady=false;}
+let asrWorker=null,asrReady=false,asrModel=null,asrId=0,asrPending=null;
+function closeASR(reason='音声処理を中止しました。'){if(asrPending){const p=asrPending;asrPending=null;clearTimeout(p.timer);p.reject(Error(reason));}asrWorker?.terminate();asrWorker=null;asrReady=false;asrModel=null;}
 function callASR(type,extra={},transfer=[]){
  if(asrPending)throw Error('音声処理が実行中です。');
- if(!asrWorker){asrWorker=new Worker(new URL('asr-worker.js?v=0.4.2',document.baseURI),{type:'module'});asrWorker.onmessage=({data:m})=>{
+ if(!asrWorker){asrWorker=new Worker(new URL('asr-worker.js?v=0.4.5r10',document.baseURI),{type:'module'});asrWorker.onmessage=({data:m})=>{
   const p=asrPending;if(!p||m.id!==p.id)return;
   if(m.type==='progress'){if(Number.isFinite(m.progress))$('asrStatus').textContent=`音声モデル準備：${m.file||''} ${Math.round(m.progress)}%`;else $('asrStatus').textContent=`音声モデル準備：${m.file||m.status||''}`;return;}
   asrPending=null;clearTimeout(p.timer);m.type==='error'?p.reject(Error(m.message)):p.resolve(m);
@@ -543,12 +626,12 @@ function callASR(type,extra={},transfer=[]){
 }
 async function prepareASR(){
  if(!voiceMode())return false;
- if(asrReady){voiceStatus('日英自動認識は準備済みです。');return true;}
+ if(asrReady&&asrModel===$('lang').value){voiceStatus('準備済み：'+whisperLabels[asrModel]);return true;}
  if(preparing||busy||recognition)return false;
  if(!voiceSupported()){voiceStatus('マイク録音またはWeb Workerが非対応です。HTTPSのChromeなどで開いてください。');return false;}
- if(!confirm('日英自動認識用のWhisperモデルと実行ライブラリを準備します。初回は数十MB以上の追加通信が発生する場合があります。開始しますか？'))return false;
- const epoch=++micEpoch;preparing=true;controls();voiceStatus('日英自動認識を準備中…');$('asrStatus').textContent='Whisperを読み込み中…';
- try{await callASR('prepare');if(epoch!==micEpoch)return false;asrReady=true;$('asrStatus').textContent='Whisper準備完了（CPU・端末内）。';voiceStatus('日英自動認識を準備しました。「話す」を押してください。');return true;}
+ const model=$('lang').value;if(!confirm(whisperLabels[model]+' と実行ライブラリを取得します。録音は端末内で処理します。開始しますか？'))return false;
+ const epoch=++micEpoch;preparing=true;controls();voiceStatus(whisperLabels[model]+' を準備中…');$('asrStatus').textContent='Whisperを読み込み中…';
+ try{await callASR('prepare',{model});if(epoch!==micEpoch)return false;asrReady=true;asrModel=model;$('asrStatus').textContent='準備完了：'+whisperLabels[model]+'（CPU・端末内）';voiceStatus('認識を準備しました。「話す」を押してください。');return true;}
  catch(e){if(epoch!==micEpoch)return false;closeASR();$('asrStatus').textContent='準備失敗。再試行するか英語／日本語のブラウザ認識を選択してください。';voiceStatus('Whisper準備エラー：'+e.message);return false;}
  finally{if(epoch===micEpoch){preparing=false;controls();}}
 }
@@ -556,7 +639,7 @@ async function pcm16(blob,ctx){const decoded=await ctx.decodeAudioData(await blo
 async function mic(automatic=false){
  if(!voiceMode())return;
  if(recognition){stopMicNow?.();return;}if(busy||preparing)return;
- if($('lang').value!=='auto'){return nativeMic(automatic);}
+ if(!usesWhisper()){return nativeMic(automatic);}
  clearLiveTimer();if(tts)stopTTS();
  if(!asrReady){pauseLive();await prepareASR();return;}
  if(!voiceSupported()){pauseLive();voiceStatus('マイク録音非対応。HTTPSとブラウザを確認してください。');return;}
@@ -585,12 +668,12 @@ async function mic(automatic=false){
     const started=performance.now();const result=await callASR('transcribe',{audio},[audio.buffer]);if(!active())return;
     const text=String(result.text||'').trim().slice(0,240);if(!text)throw Error('文字起こし結果が空でした。もう一度話してください。');
     recognition=null;stopMicNow=null;$('message').value=text;$('transcript').textContent=text;controls();
-    voiceStatus('文字起こし完了（推定：'+(/[\u3040-\u30ff\u3400-\u9fff]/.test(text)?'日本語を含む':'英語など')+`） / ${((performance.now()-started)/1000).toFixed(1)}秒`);
+    voiceStatus('文字起こし完了 / '+whisperLabels[asrModel]+'（推定：'+(/[\u3040-\u30ff\u3400-\u9fff]/.test(text)?'日本語を含む':'英語など')+`） / ${((performance.now()-started)/1000).toFixed(1)}秒`);
     if(ready&&($('autoSend').checked||live)){$('message').value='';send(text);}else $('message').focus();
    }catch(e){if(!active())return;recognition=null;stopMicNow=null;pauseLive();voiceStatus('文字起こしエラー：'+e.message);controls();}finally{close();}
   };
   stopMicNow=()=>{if(stopped||!active()||rec.state==='inactive')return;stopped=true;clearInterval(timer);session.transcribing=true;controls();voiceStatus('録音を終了しています…');rec.stop();};
-  rec.start();start=lastLoud=performance.now();voiceStatus('🎙 聞いています（日英自動）。話し終わると自動で文字起こしします。');
+  rec.start();start=lastLoud=performance.now();voiceStatus('🎙 聞いています（'+whisperLabels[asrModel]+'）。話し終わると自動で文字起こしします。');
   timer=setInterval(()=>{if(!active()||stopped)return;analyser.getFloatTimeDomainData(wave);let sum=0;for(const x of wave)sum+=x*x;const rms=Math.sqrt(sum/wave.length);peak=Math.max(peak,rms);$('micLevel').value=Math.min(1,rms*7);$('micLevelText').textContent=`${Math.round(Math.min(1,rms*7)*100)}%`;const now=performance.now();if(rms>.012){heard=true;lastLoud=now;}if((heard&&now-lastLoud>1700)||(!heard&&now-start>12000)||now-start>20000)stopMicNow?.();},100);
  }catch(e){close();if(active()){cancelMic();pauseLive();voiceStatus('マイク開始エラー：'+(e.name?e.name+' — ':'')+e.message+'。Chromeのサイト設定とmacOSのマイク権限を確認してください。');}}
 }
@@ -623,8 +706,8 @@ async function nativeMic(automatic=false){
  voiceStatus(local?'端末内音声認識を開始します。':'外部音声認識を開始します。');r.start();if(active())micTimer=setTimeout(()=>stopMicNow?.(),30000);
  }catch(e){if(epoch!==micEpoch)return;cancelMic();pauseLive();voiceStatus('音声認識の開始に失敗：'+(e.message||e));}
 }
-$('checkSpeech').onclick=async()=>{const state=$('lang').value==='auto'?(asrReady?'Whisper準備完了':'Whisper未準備'):await localState($('lang').value);let permission='確認不可';try{permission=(await navigator.permissions.query({name:'microphone'})).state;}catch{}voiceStatus(`端末内認識：${state} ／ マイク権限：${permission} ／ Web Speech API：${SR?'対応':'非対応'}`);};
-$('installSpeech').onclick=async()=>{if($('lang').value==='auto'){await prepareASR();return;}if(!SR||typeof SR.install!=='function'){voiceStatus('このブラウザは端末内音声認識パックの導入に非対応です。');return;}preparing=true;controls();try{const lang=$('lang').value;const state=await localState(lang);if(state==='available'){voiceStatus('端末内音声認識はすでに利用可能です。');return;}voiceStatus('端末内音声認識パックを準備中…（追加通信が発生する場合があります）');const ok=await SR.install({langs:[lang]});voiceStatus(ok?'音声認識パック準備完了':'準備に失敗しました。');}catch(e){voiceStatus(e.message);}finally{preparing=false;controls();}};
+$('checkSpeech').onclick=async()=>{const state=usesWhisper()?(asrReady?'準備完了：'+whisperLabels[asrModel]:'Whisper未準備'):await localState($('lang').value);let permission='確認不可';try{permission=(await navigator.permissions.query({name:'microphone'})).state;}catch{}voiceStatus(`端末内認識：${state} ／ マイク権限：${permission} ／ Web Speech API：${SR?'対応':'非対応'}`);};
+$('installSpeech').onclick=async()=>{if(usesWhisper()){await prepareASR();return;}if(!SR||typeof SR.install!=='function'){voiceStatus('このブラウザは端末内音声認識パックの導入に非対応です。');return;}preparing=true;controls();try{const lang=$('lang').value;const state=await localState(lang);if(state==='available'){voiceStatus('端末内音声認識はすでに利用可能です。');return;}voiceStatus('端末内音声認識パックを準備中…（追加通信が発生する場合があります）');const ok=await SR.install({langs:[lang]});voiceStatus(ok?'音声認識パック準備完了':'準備に失敗しました。');}catch(e){voiceStatus(e.message);}finally{preparing=false;controls();}};
 $('clearVoiceLog').onclick=()=>{$('voiceLog').textContent='';};
 $('live').onclick=()=>{if(!voiceMode())return;if(live){pauseLive();cancelMic();stopTTS();controller?.abort();voiceStatus('連続音声会話を終了しました。');return;}if(!ready||busy||recognition||preparing)return;live=true;controls();mic();};
 $('cached').onclick=()=>load('cached');$('download').onclick=()=>load('download');$('cacheDownload').onclick=()=>load('cacheDownload');$('local').onclick=()=>load('local');$('check').onclick=async()=>{busy=true;controls();try{await lookup();setStatus('保存状況を確認しました。');}catch(e){setStatus(e.message,true);}finally{busy=false;controls();}};
@@ -644,9 +727,9 @@ $('rate').oninput=updateRate;
 for(const id of ['profile','threads','backend'])$(id).onchange=updateProfile;
 $('releaseSpeech').onclick=()=>{if(busy||preparing||recognition||tts||live)return;closeASR();$('asrStatus').textContent='Whisperのメモリを解放しました。キャッシュは保持します。';controls();};
 $('bench').onclick=async()=>{if(!ready||busy||preparing||recognition||tts||live)return;const cfg=activeConfig;if(!cfg)return;busy=true;controller=new AbortController();controls();const signal=controller.signal;const samples=[];try{for(const [i,q] of ['Describe a favorite food in two simple English sentences.','Describe a rainy day in two simple English sentences.'].entries()){if(signal.aborted)throw new DOMException('Stopped','AbortError');$('benchResult').textContent=`測定中 ${i+1}/2（Alexを停止で中止）`;const opts=chatOptions(current,'Reply in simple English, two short sentences.',[],q),t=performance.now();const res=await engine.createChatCompletion({...opts,max_tokens:48,temperature:0.1,top_p:0.9,cache_prompt:false,stream:false,abortSignal:signal});if(signal.aborted)throw new DOMException('Stopped','AbortError');const text=visibleAnswer(res.choices?.[0]?.message?.content,current);if(!text)throw Error('応答本文がありません。');samples.push({seconds:(performance.now()-t)/1000,tokens:res.usage?.completion_tokens,text});}const m=benchmarkSummary(samples,cfg.profile);$('benchResult').textContent=`${models[current].label} / ${cfg.profile.label} / 平均 ${m.avg?.toFixed(2)??'不明'}秒 / ${m.rate===null?'tokens/s 不明':m.rate.toFixed(1)+' tokens/s（入力処理込み・'+m.tokenSamples+'/2件）'}\n${samples.map((s,i)=>`${i+1}: ${s.seconds.toFixed(2)}秒 / ${s.tokens??'不明'} tokens / ${s.text}`).join('\n')}\n${m.advice} 設定は自動変更しません。`; }catch(e){$('benchResult').textContent=signal.aborted?'測定を中止しました。':'測定エラー：'+e.message;}finally{controller=null;busy=false;controls();}};
-$('chatMode').onchange=()=>{if(!voiceMode()){pauseLive();if(recognition||preparing)cancelMic();stopTTS();voiceStatus('文字モードに切り替えました。');}else{voiceStatus('音声モードに切り替えました。「話す」または「連続音声会話を開始」を押してください。');}controls();};
+$('chatMode').onchange=()=>{if(!voiceMode()){pauseLive();if(recognition||preparing)cancelMic();stopTTS();voiceStatus('文字モードに切り替えました。');}else{$('voiceSettings').open=true;voiceStatus('音声モードに切り替えました。「話す」または「連続音声会話を開始」を押してください。');}controls();};
 document.querySelectorAll('input[name=model]').forEach(x=>x.addEventListener('change',()=>{if(!ready)syncResearchModel(selected());controls();}));$('acceptLlama').onchange=controls;
-updateCopy();updateRate();window.addEventListener('pagehide',()=>{byokKey='';$('byokKey').value='';pauseLive();cancelMic();stopTTS();controller?.abort();closeASR();});env();controls();window.addEventListener('storage',e=>{if(e.key===QUOTA_KEY||e.key===QUOTA_KEY+'-31b')renderQuota();});const quotaTimer=setInterval(renderQuota,1000);quotaTimer.unref?.();window.addEventListener('pagehide',()=>clearInterval(quotaTimer));
+updateCopy();updateRate();window.addEventListener('pagehide',()=>{byokKey='';$('byokKey').value='';pauseLive();cancelMic();stopTTS();controller?.abort();closeASR();closeKokoro();});env();controls();window.addEventListener('storage',e=>{if(e.key===QUOTA_KEY||e.key===QUOTA_KEY+'-31b')renderQuota();});const quotaTimer=setInterval(renderQuota,1000);quotaTimer.unref?.();window.addEventListener('pagehide',()=>clearInterval(quotaTimer));
 
 // Fixed synthetic turns: real app adapter, no learner transcript or personal data. One click.
 let longReport=null;
@@ -711,5 +794,5 @@ initDiagnostics({isBusy:()=>busy||preparing||!!recognition||tts||live,
  let total=0,calls=0,fallbacks=0,slots=0,modelSlots=0;const groups=[{level:'A1',topic:'Food',inputs:['hi','lets speak','ramen','delightful?','I like seven eleven ramen','you speek very difficurt','I like sushi','昨日、友達と映画を見た。','What food do you like?','Math is difficult.']},{level:'A2',topic:'Movies',inputs:['I like movies.','I watched a movie yesterday.','What movies do you like?']},{level:'B1',topic:'Music',inputs:['I love music.','Music helps me relax.','I disagree with you.']},{level:'B2',topic:'Food',inputs:['I like cheap ramen.','The atmosphere matters more to me.','I disagree. Price is important.','Coffee shops are a good example.','Anyway, let us talk about cameras.']},{level:'C1',topic:'Free talk',inputs:['I still use an old camera.','New cameras are not always better.','Limitations make creative choices interesting.','Learning English takes effort.','The process matters as much as the result.','What food do you like?']},{level:'A1',topic:'Food',inputs:['hi','misoramen','ramen',"I said, miso ramen. don't you remember?",'Eggs','At home',{input:'What did I say about ramen?',level:'B1'},{input:'What did I say about ramen?',level:'C1'}]},{level:'A1',topic:'Food',inputs:['hellp','ramne','yes, spicy','yes','yes',{input:'Yes, i ike rame',level:'B1'},{input:'I like miso type',level:'B1'}]}];
  try{for(const group of groups){let state=newState(),prior=[],last='';for(const item of group.inputs){const input=typeof item==='string'?item:item.input,level=typeof item==='string'?group.level:item.level;if(signal.aborted)throw new DOMException('Stopped','AbortError');const t=performance.now();const r=await runDialogue(input,'normal',null,state,level,group.topic,prior,last,signal);state=r.state;last=r.text;total++;calls+=r.trace.calls;fallbacks+=Number(r.trace.fallback);if(r.trace.frame.includes('optional LLM statement')||r.trace.frame.includes('new angle')||r.trace.frame.includes('discourse')){slots++;modelSlots+=Number(r.trace.slotSource==='model');}prior.push({role:'user',content:input},{role:'assistant',content:last});report({name:`動的フレーム / ${models[current].label} / ${level} / ${r.trace.intent}`,state:'REVIEW',detail:`入力: ${input}\n話題: ${r.trace.topic} / ${r.trace.frame}${r.trace.discourse?" / 談話: "+JSON.stringify(r.trace.discourse):""} / 記憶=${r.trace.memory?.retained??0}/40 / 既知=${r.trace.memory?.known?.join(', ')||'—'} / 質問=${r.trace.questionType} / 展開=${r.trace.branch||'—'} / LLM ${r.trace.calls}回 / 代替=${r.trace.fallback} / 一文の出所=${r.trace.slotSource}\n指示: ${r.trace.prompt||'JS処理'}\n${r.trace.attempts.map(a=>`生出力: ${a.raw||'（空）'} / 検査: ${a.issues.join(', ')||'通過'}`).join('\n')}\n最終: ${r.text}`,seconds:((performance.now()-t)/1000).toFixed(2)});}}report({name:'動的制御の集計',state:'REVIEW',detail:`${total}発話 / LLM ${calls}回 / 代替 ${fallbacks}回 / 通常フレームのLLM内容採用 ${modelSlots}/${slots}（品質は目視評価）`});}finally{busy=false;controller=null;controls();}
  },
- async asrTest(file){if(!asrReady)throw Error('先に音声モードの日英自動で「音声認識を準備」を実行してください。');if(file.size>5*1024*1024)throw Error('5MB以内の短いテスト音声を選択してください。');busy=true;controls();let ctx;try{ctx=new AudioContext();const decoded=await ctx.decodeAudioData(await file.arrayBuffer());if(decoded.duration>20||decoded.duration<.25)throw Error('0.25～20秒の音声を選択してください。');const offline=new OfflineAudioContext(1,Math.round(decoded.duration*16000),16000);const src=offline.createBufferSource();src.buffer=decoded;src.connect(offline.destination);src.start();const audio=(await offline.startRendering()).getChannelData(0);const t=performance.now();const res=await callASR('transcribe',{audio},[audio.buffer]);return {name:'実Whisper文字起こし',state:res.text?.trim()?'REVIEW':'FAIL',detail:res.text?.trim()||'空の応答',seconds:((performance.now()-t)/1000).toFixed(2)};}finally{if(ctx)await ctx.close().catch(()=>{});busy=false;controls();}}
+ async asrTest(file){if(!asrReady)throw Error('先に音声モードでWhisperを選択し「音声認識を準備」を実行してください。');if(file.size>5*1024*1024)throw Error('5MB以内の短いテスト音声を選択してください。');busy=true;controls();let ctx;try{ctx=new AudioContext();const decoded=await ctx.decodeAudioData(await file.arrayBuffer());if(decoded.duration>20||decoded.duration<.25)throw Error('0.25～20秒の音声を選択してください。');const offline=new OfflineAudioContext(1,Math.round(decoded.duration*16000),16000);const src=offline.createBufferSource();src.buffer=decoded;src.connect(offline.destination);src.start();const audio=(await offline.startRendering()).getChannelData(0);const t=performance.now();const res=await callASR('transcribe',{audio},[audio.buffer]);return {name:'実'+whisperLabels[asrModel]+'文字起こし',state:res.text?.trim()?'REVIEW':'FAIL',detail:res.text?.trim()||'空の応答',seconds:((performance.now()-t)/1000).toFixed(2)};}finally{if(ctx)await ctx.close().catch(()=>{});busy=false;controls();}}
 });
