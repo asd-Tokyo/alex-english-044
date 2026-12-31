@@ -135,9 +135,9 @@ details:not([open])>summary{min-height:28px;line-height:1.5!important}
   button,select{min-height:40px}
 }
 
-/* r14: 利用回数と残量は本文と同じ文字サイズに統一。 */
+/* 利用枠は補助情報なので、トークン・回数・説明を10pxに統一。 */
 .quota-header,.quota-header .quota-caption,.quota-header #quotaTokens,.quota-header .quota-secondary,.quota-header p{
-  font-size:1rem;line-height:1.5;letter-spacing:normal;
+  font-size:10px;line-height:1.5;letter-spacing:normal;
 }
 .quota-header{gap:4px 12px}
 .quota-header #quotaTokens{font-weight:700}
