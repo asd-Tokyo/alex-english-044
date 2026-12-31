@@ -6,6 +6,7 @@ export function safeSourceUrl(value){
 }
 export async function searchWeb(query,signal,fetcher=fetch,provider='web'){
  if(provider==='wiki')return searchWiki(query,signal,fetcher);
+ if(provider==='auto'){try{return await searchWeb(query,signal,fetcher,'web');}catch(e){if(e.code!=='EMPTY_WEB'||signal?.aborted)throw e;return searchWiki(query,signal,fetcher);}}
 
  // キー不要の実験用公開インデックス。網羅性や最新性は保証されない。
  const url='https://puri.li/api/search?'+new URLSearchParams({q:query,page:'1'});
@@ -18,7 +19,7 @@ export async function searchWeb(query,signal,fetcher=fetch,provider='web'){
   if(!url||!excerpt||seen.has(url))return [];seen.add(url);
   return [{kind:'web',label:String(seen.size),title:String(x.title||url).slice(0,160),url,location:'Purili 検索抜粋（本文未確認）',excerpt,accessed:new Date().toISOString()}];
  }).slice(0,3);
- if(!refs.length)throw Error('Web検索で有効な資料が見つかりませんでした。検索語を変えるか、検索先をWikipediaに変更してください。');
+ if(!refs.length)throw Object.assign(Error('Web検索で有効な資料が見つかりませんでした。検索語を変えるか、検索先をWikipediaに変更してください。'),{code:'EMPTY_WEB'});
  return refs;
 }
 async function searchWiki(query,signal,fetcher){

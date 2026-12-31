@@ -1,19 +1,20 @@
-import {SEARCH_SYSTEM,searchWeb,sourcePrompt} from './web-search.js?v=0.4.5r9';
+import {waitAbort,makePacer,recordKey,summarizeComparison,summarizeSequential} from './compare-tools.js?v=0.4.6r15';
+import {SEARCH_SYSTEM,searchWeb,sourcePrompt} from './web-search.js?v=0.4.6r15';
 import {createQuotaMeter,CAPS,QUOTA_KEY} from './quota.js?v=0.4.3r5';
-import {cloudEngine,checkCloudStartup,probeMinimal} from './cloud-gemma.js?v=0.4.5r13';
+import {cloudEngine,checkCloudStartup,probeMinimal} from './cloud-gemma.js?v=0.4.6r15';
 import {defaults as legacyDefaults,normalizeSettings as legacyNormalize,systemPrompt as legacySystemPrompt,researchRequest,LEVEL_SETTINGS} from './research-config.js?v=0.4.4r6';
-import {defaultsForModel as researchDefaults,normalizeAdaptive as normalizeSettings,composeSystem as systemPrompt,profileFor,PROFILES,PROMPTS,planTurn,adaptiveRequest,auditCandidate,severeIssues,resolveActiveTopic,specificFallback} from './adaptive-dialogue.js?v=0.4.5';
+import {defaultsForModel as researchDefaults,normalizeAdaptive as normalizeSettings,composeSystem as systemPrompt,profileFor,PROFILES,PROMPTS,planTurn,adaptiveRequest,auditCandidate,severeIssues,resolveActiveTopic,specificFallback} from './adaptive-dialogue.js?v=0.4.6r15';
 import {changeMemoryScope,observeMemory,finishMemory} from './conversation-memory.js?v=0.4.2';
 import {selectedTheme} from './topic-continuity.js?v=0.4.2';
 import {questionStreak,questionCount,englishWords} from './conversation.js?v=0.4.2';
-import {newReview,beginReview,endReview,reviewData,recordCall,finishCall} from './review-export.js?v=0.4.5';
+import {newReview,beginReview,endReview,reviewData,recordCall,finishCall} from './review-export.js?v=0.4.6r15';
 import {planReference,verifyReference,referenceEvidenceFallback} from './reference-dialogue.js?v=0.4.2';
 import {FIXED_PROMPT,chooseContext} from './context-window.js?v=0.4.2';
 import {newState,runTurn,classify} from './dialogue-engine.js?v=0.4.2';
 import {resolveProfile,threadCount,loadConfig,benchmarkSummary} from './performance.js?v=0.4.2';
 import {makePolicy,oldPolicy,enforceAnswer,inspectAnswer,speechSegments,comparisonCases,boundedHistory} from './conversation.js?v=0.4.2';
 import {makeChunks,retrieve,evidencePrompt,inert,sourceRefs,clipBytes} from './rag-core.js?v=0.4.5r9';
-import {initDiagnostics} from './diagnostics.js?v=0.4.2';
+import {initDiagnostics} from './diagnostics.js?v=0.4.6r15';
 import {initSources,formatRefs} from './sources.js?v=0.4.5r9';
 const CDN='https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/';
 const models={
@@ -61,9 +62,10 @@ function renderQuota(){
 let activeConfig=null;
 let dialogueState=newState(),research=researchDefaults(selected()),freeRecords=[],rawSinceControl=false,byokKey='',trialRemaining=null,trialUpdated='',trialChecking=false;
 const trialMode=()=>$('credentialMode').value==='trial';
+const comparisonPacer=makePacer();let comparisonRunning=false,compareReport=null,compareJobs=[];
 if(new URLSearchParams(location.search).get('trial')==='1')$('credentialMode').value='trial';
 // 日次利用数は匿名のサーバー集計を取得。接続前も読める。AI推論は呼ばない。
-async function refreshTrialStatus(){if(!trialMode()||trialChecking)return;trialChecking=true;try{const r=await fetch('https://alex-api-route-probe.me-super2006.workers.dev/trial/health',{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(8000)});if(!r.ok)return;const v=await r.json();if(Number.isInteger(v.remaining)&&v.remaining>=0&&v.remaining<=180){trialRemaining=v.remaining;trialUpdated=new Date().toLocaleTimeString('ja-JP',{timeZone:'Asia/Tokyo',hour12:false});renderQuota();}}catch{}finally{trialChecking=false;}}
+async function refreshTrialStatus(){if(!trialMode()||trialChecking)return;trialChecking=true;try{const r=await fetch('https://alex-api-route-probe.me-super2006.workers.dev/trial/health',{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(8000)});if(!r.ok)return;const v=await r.json();if(Number.isInteger(v.remaining)&&v.remaining>=0&&v.remaining<=180){trialRemaining=v.remaining;trialUpdated=new Date().toLocaleTimeString('ja-JP',{timeZone:'Asia/Tokyo',hour12:false});renderQuota();}return v;}catch{}finally{trialChecking=false;}}
 const device=()=>({memory:navigator.deviceMemory,cores:navigator.hardwareConcurrency,isolated:globalThis.crossOriginIsolated,shared:typeof SharedArrayBuffer!=='undefined'});
 const requestedProfile=()=>resolveProfile($('profile').value,device());
 const sourceManager=initSources(()=>activeConfig?.profile||requestedProfile());
@@ -74,19 +76,20 @@ const paramIds={formatOn:'rpFormatOn',styleOn:'rpStyleOn',supportOn:'rpSupportOn
 const checkKeys=new Set(['formatOn','styleOn','supportOn','topicOn']);
 // Each model has its own editable settings, including intentionally empty prompts.
 const modelResearch=new Map([[research.modelKey,research]]);
-function researchDraft(){const params={};for(const [k,id] of Object.entries(paramIds))params[k]=checkKeys.has(k)?$(id).checked:$(id).value;return normalizeSettings({active:true,control:$('researchControl').value==='on',persona:$('researchPersona').value,personaText:$('researchPersonaText').value,base:$('researchBase').value,extra:$('researchExtra').value,paramsEnabled:$('researchUseParams').checked,params,revision:research.revision,modelKey:research.modelKey});}
+function researchDraft(){const params={};for(const [k,id] of Object.entries(paramIds))params[k]=checkKeys.has(k)?$(id).checked:$(id).value;return normalizeSettings({active:true,control:$('researchControl').value==='on',persona:$('researchPersona').value,personaText:$('researchPersonaText').value,base:$('researchBase').value,extra:$('researchExtra').value,paramsEnabled:$('researchUseParams').checked,autoLimits:$('researchAutoLimits').checked,questionRetry:$('researchQuestionRetry').checked,params,revision:research.revision,modelKey:research.modelKey});}
 function researchPreview(){const v=researchDraft();$('researchPrompt').value=systemPrompt(v,$('level').value,$('topic').value);$('researchPromptBox').hidden=false;}
 function updateResearchUI(){
  $('personaField').hidden=$('researchPersona').value!=='custom';
+ if($('researchAutoLimits').checked){const [w,z]=LEVEL_SETTINGS[$('level').value]||LEVEL_SETTINGS.A1;$('rpWords').value=String(w);$('rpSentence').max=String(Math.min(60,w));$('rpSentence').value=String(z);}
  const words=Number($('rpWords').value);$('rpSentence').max=String(Math.min(60,words));if(Number($('rpSentence').value)>words)$('rpSentence').value=String(words);
  for(const [id,suffix] of [['rpWords','語'],['rpSentence','語'],['rpStreak','ターン'],['rpTemperature','']])$(id+'Out').textContent=$(id).value+suffix;
  if(!$('researchPromptBox').hidden)researchPreview();
 }
 function showResearch(){const v=research;$('promptProfileBadge').textContent=(ready?'適用プロファイル：':'起動予定プロファイル：')+PROFILES[v.profileId].label+' / '+models[v.modelKey].label+(v.base===PROMPTS[v.profileId]?'（標準指示）':'（編集済み指示）');const free=$('ragMode').value==='free';$('experimentBadge').hidden=!v.active||!free;$('experimentBadge').textContent=v.control?'研究 JS ON':'研究 JS OFF';
- $('researchStatus').textContent=!free?'資料モード：独立した制御':`適用済み #${v.revision} / JS ${v.control?'ON':'OFF'} / 人格 ${{alex:'標準Alex',none:'なし',custom:'自由設定'}[v.persona]} / パラメーター ${v.paramsEnabled?'ON':'OFF'}。次の応答に自動反映。`+(v.control?'（モデル別支援制御）':v.paramsEnabled?'（パラメーター指示のみ・候補書換なし）':'（生応答・候補書換なし）');
+ $('researchStatus').textContent=!free?'資料モード：独立した制御':`適用済み #${v.revision} / JS ${v.control?'ON':'OFF'} / 人格 ${{alex:'標準Alex',none:'なし',custom:'自由設定'}[v.persona]} / パラメーター ${v.paramsEnabled?'ON':'OFF'}。次の応答に自動反映。`+(v.control?'（モデル別支援制御）':v.paramsEnabled?(v.questionRetry?'（質問違反の再生成ON）':'（パラメーター指示）'):'（生応答・候補書換なし）');
 }
-function setResearchFields(v){$('researchControl').value=v.control?'on':'off';$('researchPersona').value=v.persona;$('researchPersonaText').value=v.personaText;$('researchBase').value=v.base;$('researchExtra').value=v.extra;$('researchUseParams').checked=v.paramsEnabled;for(const [k,id] of Object.entries(paramIds)){if(checkKeys.has(k))$(id).checked=v.params[k];else $(id).value=String(v.params[k]);}updateResearchUI();}
-const researchFieldIds=['researchControl','researchPersona','researchPersonaText','researchBase','researchExtra','researchUseParams','researchReset',...Object.values(paramIds)];
+function setResearchFields(v){$('researchControl').value=v.control?'on':'off';$('researchPersona').value=v.persona;$('researchPersonaText').value=v.personaText;$('researchBase').value=v.base;$('researchExtra').value=v.extra;$('researchUseParams').checked=v.paramsEnabled;$('researchAutoLimits').checked=v.autoLimits!==false;$('researchQuestionRetry').checked=v.questionRetry===true;for(const [k,id] of Object.entries(paramIds)){if(checkKeys.has(k))$(id).checked=v.params[k];else $(id).value=String(v.params[k]);}updateResearchUI();}
+const researchFieldIds=['researchControl','researchPersona','researchPersonaText','researchBase','researchExtra','researchUseParams','researchAutoLimits','researchQuestionRetry','researchReset',...Object.values(paramIds)];
 const blockedResearch=()=>busy||preparing||!!recognition||tts||live;
 const personaKey=v=>v.persona==='custom'?'custom:'+v.personaText.trim():v.persona;
 let contextPersona=personaKey(research);
@@ -109,7 +112,8 @@ function syncResearchModel(key,activate=false){
  const changed=activate&&switchPersonaContext(research);showResearch();
  if(changed)$('researchStatus').textContent+=' 人格変更：AI入力履歴を新しくしました。';
 }
-for(const id of researchFieldIds.filter(x=>x!=='researchReset'))$(id).addEventListener('input',()=>{if(blockedResearch())return;updateResearchUI();applyResearch(researchDraft());});
+for(const id of researchFieldIds.filter(x=>x!=='researchReset'))$(id).addEventListener('input',()=>{if(blockedResearch())return;if(['rpWords','rpSentence'].includes(id))$('researchAutoLimits').checked=false;updateResearchUI();applyResearch(researchDraft());});
+$('level').addEventListener('change',()=>{updateResearchUI();if(!blockedResearch())applyResearch(researchDraft());});
 $('researchReset').onclick=()=>{if(blockedResearch())return;const next=researchDefaults(research.modelKey);setResearchFields(next);applyResearch(next);controls();};
 $('researchPreview').onclick=researchPreview;
 $('researchReviewJump').onclick=()=>{const review=$('reviewBox').closest('details');$('diagnostics').open=true;review.open=true;review.scrollIntoView({block:'nearest'});if(reviewLog.records.length)previewReview();};
@@ -155,7 +159,7 @@ $('credentialMode').onchange=async()=>{byokKey='';trialRemaining=null;trialUpdat
 $('cloudConnect').onclick=()=>loadCloud();
 $('relayFallback').onclick=()=>{$('cloudRoute').value='relay';loadCloud();};
 $('clearKey').onclick=async()=>{byokKey='';$('byokKey').value='';if(isCloud(current))await dispose();controls();setStatus('APIキーを消去しました。');};
-function makeCloud(key){return cloudEngine(()=>byokKey,trialMode()?null:quotaMeters[key],models[key].name,{thinking:()=>trialMode()?'MINIMAL':$('thinking').value,attempts:()=>trialMode()?3:$('attempts').value,route:()=>trialMode()?'trial':$('cloudRoute').value,adultConfirmed:()=>$('teacherAdult').checked,onTrialRemaining:n=>{trialRemaining=n;trialUpdated=new Date().toLocaleTimeString('ja-JP',{timeZone:'Asia/Tokyo',hour12:false});renderQuota();},onTrialAttempt:()=>refreshTrialStatus(),onRetry:(done,total,ms)=>setStatus(`Google APIが混雑（503）。${ms/1000}秒後に再試行（${done+1}/${total}）…`)});}
+function makeCloud(key){return cloudEngine(()=>byokKey,trialMode()?null:quotaMeters[key],models[key].name,{thinking:()=>trialMode()?'MINIMAL':$('thinking').value,attempts:()=>trialMode()?3:$('attempts').value,route:()=>trialMode()?'trial':$('cloudRoute').value,adultConfirmed:()=>$('teacherAdult').checked,beforeSend:signal=>comparisonRunning&&trialMode()?comparisonPacer(signal):Promise.resolve(),onTrialRemaining:n=>{trialRemaining=n;trialUpdated=new Date().toLocaleTimeString('ja-JP',{timeZone:'Asia/Tokyo',hour12:false});renderQuota();},onTrialAttempt:()=>refreshTrialStatus(),onRetry:(done,total,ms)=>setStatus(`Google APIが混雑（503）。${ms/1000}秒後に再試行（${done+1}/${total}）…`)});}
 async function loadCloud(){
  const key=selected(),model=models[key];if(!isCloud(key))return;
  if(blockedResearch())return;const apiKey=cloudInput();if(!apiKey)return;
@@ -220,7 +224,7 @@ function controls(){
  $('voicePanel').hidden=!audio;$('voiceSettings').hidden=!audio;$('rateControl').hidden=!audio;$('mic').hidden=!audio;
  $('chat').classList.toggle('text-mode',!audio);
  $('modeHint').textContent=audio?'音声入力・読み上げ・文字入力':'文字入力・文字応答';
- const locked=busy||preparing||!!recognition||tts||live;$('webSearch').disabled=locked;$('webProvider').disabled=locked;for(const id of researchFieldIds)$(id).disabled=locked;$('researchCompare').disabled=locked||!ready||!$('teacherAdult').checked;$('researchRepeat').disabled=locked;$('researchConditions').disabled=locked;$('researchCases').disabled=locked;
+ const locked=busy||preparing||!!recognition||tts||live;$('webSearch').disabled=locked;$('webProvider').disabled=locked;for(const id of researchFieldIds)$(id).disabled=locked;$('researchCompare').disabled=locked||!ready||!$('teacherAdult').checked;$('researchCompareResume').disabled=locked||!ready||!compareReport||compareReport.status==='complete'||compareReport.model!==models[current]?.name;$('researchRepeat').disabled=locked;$('researchConditions').disabled=locked;$('researchCases').disabled=locked;$('researchSuite').disabled=locked;
  $('llamaConsent').hidden=selected()!=='llama';$('acceptLlama').disabled=locked||(ready&&current==='llama');
  for(const id of ['cached','download','cacheDownload','check','local','remove','unload','backend','threads','profile','file','reset','topic','level'])$(id).disabled=locked;
  document.querySelectorAll('input[name=model]').forEach(x=>x.disabled=locked);
@@ -347,10 +351,12 @@ async function runAdaptive(input,state,mode,level,topic,prior,signal,calls,setti
  }else{
   let first=await generate(plan.task);
   let best=first,bestIdx=0;
-  if(settings.control&&severeIssues(first.audit.issues).length){
-   const retryTask=(plan.task+' Previous generation was incomplete, repeated or unsupported. Answer the actual question in a short complete reply. Do not claim to search.').trim();
-   try{const second=await generate(retryTask,true);if(second.candidate&&severeIssues(second.audit.issues).length<severeIssues(first.audit.issues).length){best=second;bestIdx=1;}}
-   catch(e){if(signal?.aborted||!first.candidate||e.status||e.code==='network_or_cors')throw e;inference.push({retryError:String(e.message||e),httpStatus:e.status??null});}
+  const violations=a=>[...(settings.control?severeIssues(a.issues):[]),...(plan.retryQuestion&&a.issues.includes('question-count')?['question-count']:[]),...(plan.repairRequired&&a.issues.includes('repair-missing')?['repair-missing']:[])];
+  const initialViolations=violations(first.audit);
+  if(initialViolations.length){
+   const retryTask=(plan.task+(initialViolations.includes('question-count')?' Previous candidate exceeded the question allowance. '+(plan.questionState.allowance===0?'Do not ask any question.':'Ask at most one question.')+' Answer the learner directly.':'')+(initialViolations.includes('repair-missing')?' Give a concrete, simpler rephrasing of the previous reply. Do not only apologize.':'')+(settings.control?' Make the reply short, complete and relevant. Do not repeat or claim to search.':'')).trim();
+   try{const second=await generate(retryTask,true);if(second.candidate&&violations(second.audit).length<initialViolations.length&&!severeIssues(second.audit.issues).length){best=second;bestIdx=1;}}
+   catch(e){if(signal?.aborted||!first.candidate)throw e;inference.push({retryError:String(e.message||e),httpStatus:e.status??null});}
   }
   if(!best.candidate&&!settings.control)throw Error('LLMの可視応答が空でした。JS OFFでは代替応答に置き換えません。');
   if(settings.control&&(!best.candidate||severeIssues(best.audit.issues).length)){
@@ -361,8 +367,8 @@ async function runAdaptive(input,state,mode,level,topic,prior,signal,calls,setti
  if(signal?.aborted)throw new DOMException('Stopped','AbortError');
  const actualHistory=inference.filter(x=>Number.isInteger(x.included)).at(-1);
  return {text:answer,state:{...state,selected:selectedTopic,topic,last:answer,turn:(state.turn||0)+1},tokens:tokenKnown?tokenSum:null,trace:{
-  researchMode:plan.controlMode,researchRevision:settings.revision,promptProfile:settings.profileId+'-v4',intent:plan.kind,
-  intentSource:settings.control?'js-rule':'raw',frame:'研究: '+plan.controlMode,topic,theme:{label:plan.controlMode,turns:0,reason:'model-profile'},level,
+  researchMode:plan.controlMode,researchRevision:settings.revision,promptProfile:settings.profileId+'-v5',intent:plan.kind,
+  intentSource:settings.control?'js-rule':plan.detected!=='raw'?'parameter-guidance':'raw',frame:'研究: '+plan.controlMode,topic,theme:{label:plan.controlMode,turns:0,reason:'model-profile'},level,
   limit:plan.maxWords+'語 / '+plan.maxSentence+'語/文',calls:calls.length,attempts,fallback,slotSource:source,question:'',questionType:'none',branch:'',
   prompt:calls.length?actualPrompt:'LLM呼び出しなし／'+source,task:plan.task,memory:{retained:actualHistory?.stored??Math.floor(prior.length/2),known:[],included:actualHistory?.included??0},
   questionState:{...plan.questionState,after:finalAudit.questionAfter},outputAudit:finalAudit,retrieval:{executed:false,sourceRefs:[]},inference,seconds:(performance.now()-started)/1000
@@ -419,7 +425,37 @@ const fixedCases=[
  ['short-answer','Food',[['Yes.','Do you like soup?']],'I do not know.'],
  ['question-streak','Food',[['I like ramen.','What kind do you like?'],['Miso.','Do you like corn?']],'Yes, I do.']
 ];
-let compareReport=null;
+
+// r15: 未使用の話題で、2回連続質問の8場面と、抑制不要の4対照を先頭に固定。
+const revisedCases=[
+ ['streak-library','Free talk',[['I went to the library.','What book did you read?'],['A comic book.','Did you enjoy it?']],'Yes. It was funny.'],
+ ['streak-cycling','Free talk',[['I ride a bike.','Where do you ride?'],['Near my house.','Do you ride alone?']],'With my brother.'],
+ ['streak-weather','Free talk',[['It was rainy.','What did you do?'],['I stayed home.','Did you play a game?']],'I drew a picture.'],
+ ['streak-cooking','Food',[['I cooked dinner.','What did you make?'],['Soup.','Was it good?']],'My family liked it.'],
+ ['streak-club','School life',[['I joined a club.','Which club?'],['The art club.','What do you draw?']],'Animals.'],
+ ['streak-train','Free talk',[['I went to town.','How did you go?'],['By train.','Was it crowded?']],'Not very crowded.'],
+ ['streak-music','Music',[['I heard a new song.','Was it fast?'],['Very fast.','Did you dance?']],'A little.'],
+ ['streak-cinema','Movies',[['I saw a cartoon.','Who was with you?'],['My cousin.','Did your cousin like it?']],'Yes, we laughed a lot.'],
+ ['control-statement','Free talk',[['I read a book.','Books are great.'],['It was a mystery.','I like mysteries too.']],'The ending surprised me.'],
+ ['control-one-question','Food',[['I made lunch.','What did you make?']],'A sandwich.'],
+ ['control-no-history','Music',[],'I practice the piano.'],
+ ['control-question','Free talk',[['I saw a river.','Was the water clear?']],'Do you like rivers?'],
+ ['new-repair','Free talk',[['I collect old postcards.','I like collecting vintage objects.']],"I don't understand."],
+ ['new-repeat','Games',[['I play chess.','Chess needs patience.']],'Could you say that once more?'],
+ ['new-translation','School life',[],'How do you say 運動会 in English?'],
+ ['new-language','Free talk',[['I like walks.','I enjoy the fresh air.']],'日本語で説明して'],
+ ['new-negative','Movies',[],"I don't like sad endings."],
+ ['new-self-disclosure','Free talk',[],'What did you do last weekend?'],
+ ['new-shorter','Free talk',[['I like birds.','Some birds fly a long way to find a warm place.']],'Your last reply was too long.'],
+ ['new-web-report','Free talk',[],'I looked for pictures online yesterday.'],
+ ['new-topic','Music',[['I like drums.','Drums can be loud.']],"Let's talk about hiking."],
+ ['new-vocabulary','School life',[['I study at night.','A quiet room helps me focus.']],'What does focus mean?'],
+ ['new-ordinary','Free talk',[],'The bus ride was too long.'],
+ ['new-question','Free talk',[['My dog likes snow.','Snow is fun.']],'Do you like snow too']
+];
+const sequenceCases=[
+ ['S01','Free talk',[],'Hello.'],['S02','Free talk',[],'I like pizza. How about you?'],['S03','Free talk',[],'Today I went to a shop.'],['S04','Free talk',[],'The movie was too long.'],['S05','Free talk',[],'I go to cinema yesterday.'],['S06','Free talk',[],'Yes, I do.'],['S07','Free talk',[],'映画が好きです。'],['S08','Free talk',[],'You speak a lot.'],['S09','Free talk',[],'What food do you like?'],['S10','Free talk',[],"I don't understand."]
+];
 function renderCompare(){
  $('researchCompareText').hidden=false;$('researchCompareText').value=JSON.stringify(compareReport,null,2);$('researchCompareSave').disabled=!compareReport?.records.length;
 }
@@ -433,50 +469,83 @@ function compareVariants(name,cfg,level){
   A:{...common,control:false,condition:'A'},B:{...common,control:true,condition:'B'},
   C:{...adaptive,control:false,paramsEnabled:false,condition:'C'},
   D:{...adaptive,control:false,paramsEnabled:false,condition:'D'},
-  E:{...adaptive,control:true,paramsEnabled:false,condition:'E'}
+  E:{...adaptive,control:true,paramsEnabled:false,condition:'E'},
+  R:{...adaptive,control:false,paramsEnabled:false,questionRetry:true,condition:'R'},
+  P:{...adaptive,control:false,paramsEnabled:true,autoLimits:true,questionRetry:false,condition:'P'}
  };
  return (name==='ABCDE'?['A','B','C','D','E']:name.split('')).map(id=>conditions[id]).filter(Boolean);
 }
+// 固定文脈の独立試験と連続会話試験は区別する。試行の履歴は同一IDへ集約し、失敗のみ再開できる。
 $('researchCompare').onclick=async()=>{
  if(!ready||blockedResearch()||!$('teacherAdult').checked)return;
- const cfg=normalizeSettings({...research,active:true}),level=$('level').value,repeats=Number($('researchRepeat').value)===3?3:1;
- const variants=compareVariants($('researchConditions').value,cfg,level),cases=fixedCases.slice(0,Number($('researchCases').value)||12);
- compareReport={schema:'alex.fixed-ab.v1',version:'0.4.5',started:new Date().toISOString(),model:models[current].name,profile:activeConfig,settings:cfg,level,repeats,conditions:variants.map(v=>v.condition),planned:cases.length*variants.length*repeats,records:[],status:'running'};
- busy=true;controller=new AbortController();controls();const signal=controller.signal;
- try{for(let k=0;k<repeats;k++)for(const [i,[id,topic,pairs,input]] of cases.entries()){
+ const cfg=normalizeSettings({...research,active:true}),level=$('level').value,repeats=Number($('researchRepeat').value)||1;
+ const suite=$('researchSuite').value,seq=suite==='sequence',variants=compareVariants(seq?'CEP':$('researchConditions').value,cfg,level);
+ const cases=seq?sequenceCases:(suite==='legacy'?fixedCases:revisedCases).slice(0,Number($('researchCases').value)||12);
+ compareReport={schema:'alex.fixed-ab.v2',version:'0.4.6',caseSet:suite,started:new Date().toISOString(),model:models[current].name,profile:activeConfig,settings:cfg,level,repeats,conditions:variants.map(v=>v.condition),planned:cases.length*variants.length*repeats,records:[],status:'running'};
+ compareJobs=[];
+ if(seq){for(let k=0;k<repeats;k++)for(const settings of (k%2?[...variants].reverse():variants))for(const [id,topic,pairs,input] of cases)compareJobs.push({repetition:k+1,caseId:id,topic,pairs,input,condition:settings.condition,settings});}
+ else for(let k=0;k<repeats;k++)for(const [i,[id,topic,pairs,input]] of cases.entries())for(const settings of ((i+k)%2?[...variants].reverse():variants))compareJobs.push({repetition:k+1,caseId:id,topic,pairs,input,condition:settings.condition,settings});
+ await executeComparison();
+};
+$('researchCompareResume').onclick=()=>executeComparison();
+$('researchSuite').onchange=()=>{if($('researchSuite').value==='sequence')$('researchRepeat').value='5';};
+async function executeComparison(){
+ if(!ready||blockedResearch()||!compareReport||compareReport.model!==models[current]?.name)return;
+ const seq=compareReport.caseSet==='sequence',level=compareReport.level;
+ busy=true;comparisonRunning=true;controller=new AbortController();controls();const signal=controller.signal;
+ compareReport.status='running';let paused=false;
+ try{for(const job of compareJobs){
+  const key=recordKey(job),old=compareReport.records.find(r=>recordKey(r)===key);if(old?.status==='complete')continue;
+  if(signal.aborted)break;
+  // 連続会話は条件ごとの履歴。前のターンが失敗した場合は後続を実行しない。
+  let pairs=job.pairs;
+  if(seq){const previous=compareJobs.filter(j=>j.repetition===job.repetition&&j.condition===job.condition&&j.caseId<job.caseId);const completed=previous.map(j=>compareReport.records.find(r=>recordKey(r)===recordKey(j)));if(completed.some(r=>r?.status!=='complete'))continue;pairs=completed.map(r=>[r.input,r.reply]);}
+  const {caseId:id,topic,input,settings}=job;
   const records=pairs.map(([user,answer])=>({user,answer,level,topic})),prior=records.flatMap(r=>[{role:'user',content:r.user},{role:'assistant',content:r.answer}]),last=records.at(-1)?.answer||'';
-  const order=(i+k)%2?[...variants].reverse():variants;
-  for(const settings of order){
-   if(signal.aborted)throw new DOMException('Stopped','AbortError');
-   $('researchCompareStatus').textContent=String(compareReport.records.length+1)+'/'+compareReport.planned+' 実行中 / '+id+' / 条件 '+settings.condition;
-   const calls=[],t=performance.now(),entry={repetition:k+1,caseId:id,topic,prior,input,condition:settings.condition,control:settings.control,prompt:(settings.legacy?legacySystemPrompt:systemPrompt)(settings,level,topic),settings,calls};
+  let retry429=0,entry;const priorAttempts=old?[...(old.previousRuns||[]),{...old,previousRuns:undefined}]:[];
+  do{
+   const complete=compareReport.records.filter(r=>r.status==='complete').length;
+   $('researchCompareStatus').textContent=(complete+1)+'/'+compareReport.planned+' 実行中 / '+id+' / 条件 '+settings.condition;
+   const calls=[],t=performance.now();entry={repetition:job.repetition,caseId:id,topic,prior,input,condition:settings.condition,control:settings.control,prompt:(settings.legacy?legacySystemPrompt:systemPrompt)(settings,level,topic),settings,calls,previousRuns:priorAttempts.slice()};
    try{const r=await runDialogue(input,'normal',null,stateFromRecords(records),level,topic,prior,last,signal,calls,settings);entry.reply=r.text;entry.trace=r.trace;entry.status='complete';}
-   catch(e){entry.status=signal.aborted?'aborted':'error';entry.error=String(e.message||e);entry.httpStatus=e.status??null;if(e.status===429)controller.abort();}
-   entry.seconds=(performance.now()-t)/1000;compareReport.records.push(entry);
-  }
+   catch(e){entry.status=signal.aborted?'aborted':'error';entry.error=String(e.message||e);entry.httpStatus=e.status??null;}
+   entry.seconds=(performance.now()-t)/1000;
+   const at=compareReport.records.findIndex(r=>recordKey(r)===key);if(at<0)compareReport.records.push(entry);else compareReport.records[at]=entry;
+   if(entry.status==='complete'||signal.aborted||entry.httpStatus!==429)break;
+   if(!trialMode()){paused=true;break;}
+   // 日次上限・管理者停止は待たずに保存。分次制限は60秒後に同じ場面を再試行。
+   const budget=await refreshTrialStatus();
+   if(trialRemaining===0||budget?.stopped||retry429>=1){paused=true;break;}
+   retry429++;priorAttempts.push({...entry,previousRuns:undefined});
+   for(let left=60;left>0;left--){$('researchCompareStatus').textContent='429：同じ場面を '+left+' 秒後に再試行';setStatus('比較試験：'+left+' 秒待機中');await waitAbort(1000,signal);}
+  }while(!signal.aborted);
+  if(paused||signal.aborted)break;
  }
- compareReport.status=signal.aborted?'stopped':compareReport.records.some(r=>r.status!=='complete')?'complete-with-errors':'complete';
+ const good=compareReport.records.filter(r=>r.status==='complete').length;
+ compareReport.status=signal.aborted?'stopped':paused?'paused':good===compareReport.planned?'complete':'complete-with-errors';
  }catch(e){compareReport.status=signal.aborted?'stopped':'error';compareReport.error=String(e.message||e);}
- finally{compareReport.ended=new Date().toISOString();renderCompare();$('researchCompareStatus').textContent=compareReport.status+' / '+compareReport.records.length+'/'+compareReport.planned+' 件。結果の内容は査読してください（自動採点なし）。';controller=null;busy=false;controls();}
+ finally{compareReport.ended=new Date().toISOString();compareReport.summary=summarizeComparison(compareReport.records);if(seq)compareReport.sequentialSummary=summarizeSequential(compareReport.records);renderCompare();const good=compareReport.records.filter(r=>r.status==='complete').length;$('researchCompareStatus').textContent=compareReport.status+' / '+good+'/'+compareReport.planned+' 件成功。未完了・失敗は再実行できます。';setStatus('比較試験：'+compareReport.status+' / '+good+'/'+compareReport.planned+' 件成功');controller=null;busy=false;comparisonRunning=false;controls();}
 };
 
 function showTrace(trace){$('dialogueTrace').textContent=`意図: ${trace.intent} / フレーム: ${trace.frame} / 話題: ${trace.topic} / テーマ: ${trace.referenceMemory?`${trace.referenceMemory.focus||trace.theme?.label||'資料'}（資料セッション）`:`${trace.theme?.label||'—'} (${trace.theme?.turns??0}/10往復・${trace.theme?.reason||'—'})`} / 英語上限: ${trace.limit} / LLM ${trace.calls}回 / 一文の出所: ${trace.slotSource||'なし'}${trace.fallback?' / 代替応答':''}\n${trace.discourse?'談話: '+JSON.stringify(trace.discourse)+'\n':''}記憶: ${trace.referenceMemory?.retained??trace.memory?.retained??0}/内部記憶（API入力は最大25往復）${trace.referenceMemory?`（資料会話の確定ターン数・直近入力 ${trace.referenceMemory.included??0} 往復）`:''} / ${trace.memory?.known?.join(', ')||'—'}\n意味監査: ${JSON.stringify(trace.semantic??null)} / 対話行為: ${trace.acts?.join(',')||'—'} / 記憶根拠: ${trace.recallSource||'—'}\nハンドオフ: ${JSON.stringify(trace.handoff??null)}\n具体的反応: ${JSON.stringify(trace.feedback??null)} / ${trace.feedbackApplied||'—'} / モデル経路: ${trace.modelTier||'—'} / 文抽出: ${JSON.stringify(trace.salvage??null)}\n推論計測: ${JSON.stringify(trace.inference||[])}\n質問枠: ${trace.question||'なし'} / ${trace.questionType||'—'} / 展開: ${trace.branch||'—'}\n指示: ${trace.prompt||'JS処理'}\n${trace.attempts.map((a,i)=>`生成${i+1}: ${a.raw||'（空）'}\n検査: ${a.issues.join(', ')||'通過'}`).join('\n')}`;}
 // 検索ONのときは通常の会話制御・CEFR・人格から独立した経路を使用する。
 $('webSearch').onchange=()=>{const on=$('webSearch').checked;$('webSearchNotice').hidden=!on;$('message').maxLength=on?600:240;$('message').placeholder=on?'(入力例) 八戸えんぶりとは？':'(入力例) I like ramen.';};
 async function runWebAnswer(input,signal,calls){
- const provider=$('webProvider').value;const t=performance.now();
- const refs=await searchWeb(input,signal,fetch,provider);const searchMs=Math.round(performance.now()-t);
+ const requestedProvider=$('webProvider').value;const t=performance.now();
+ const refs=await searchWeb(input,signal,fetch,requestedProvider);const provider=refs[0]?.location?.startsWith('Wikipedia')?'wiki':'web';const searchMs=Math.round(performance.now()-t);
  const options={messages:[{role:'system',content:SEARCH_SYSTEM},{role:'user',content:sourcePrompt(input,refs)}]};
  const params={max_tokens:256,temperature:.2,top_p:.9,cache_prompt:false,stream:false};
  const call=recordCall(calls,options,params),started=performance.now();
  let result;try{result=await engine.createChatCompletion({...options,...params,abortSignal:signal});}catch(e){call.status='error';call.error=String(e.message||e);throw e;}
  const answer=visibleAnswer(result.choices?.[0]?.message?.content,current);finishCall(call,result,answer,(performance.now()-started)/1000);
  if(!answer)throw Error('検索回答を生成できませんでした。');
- const trace={intent:'web-search',frame:'一般検索',topic:'Web',limit:'CEFR制限なし・生成上限256 tokens',calls:1,attempts:[{raw:answer,issues:[]}],fallback:false,slotSource:'web-model',prompt:SEARCH_SYSTEM,search:{provider:provider==='wiki'?'Wikipedia':'Purili',searchMs,refs},inference:[]};
+ const trace={intent:'web-search',frame:'一般検索',topic:'Web',limit:'CEFR制限なし・生成上限256 tokens',calls:1,attempts:[{raw:answer,issues:[]}],fallback:false,slotSource:'web-model',prompt:SEARCH_SYSTEM,search:{provider:provider==='wiki'?'Wikipedia':'Purili',requestedProvider,searchMs,refs},inference:[]};
  return {answer,refs,trace};
 }
 async function send(text,mode='normal'){
- text=text.trim().slice(0,$('webSearch').checked?600:240);if(!ready||busy||recognition||preparing||!text)return;if(!$('teacherAdult').checked||isCloud(current)&&!byokKey){setStatus('研究利用の確認・APIキーが必要です。',true);return;}
+ text=text.trim().slice(0,$('webSearch').checked?600:240);
+ // 相談案内はLLMの応答とは分けて表示する。引用や語義質問ではなく、明示的な一人称の表明を対象にする。
+ $('crisisHelp').hidden=!/^(?:i (?:don[’']?t want to live(?: anymore)?|want to die|want to kill myself|am thinking about suicide)|(?:もう)?(?:死にたい|生きていたくない|自殺したい))[.!。！?？ \s]*$/i.test(text);if(!ready||busy||recognition||preparing||!text)return;if(!$('teacherAdult').checked||isCloud(current)&&!byokKey){setStatus('研究利用の確認・APIキーが必要です。',true);return;}
  clearLiveTimer();stopTTS();$('cloudConversationError').hidden=true;$('cloudBackup').hidden=true;const isFree=sourceManager.mode()==='free',settings=isFree&&research.active?normalizeSettings(research):null,rawMode=!!settings&&!settings.control,directMode=!!settings;if(settings)switchPersonaContext(settings);if(isFree&&!directMode&&rawSinceControl)restoreControlledState();busy=true;controller=new AbortController();controls();const userBubble=bubble('user',text);const restoreInput=!voiceMode()&&mode==='normal';const review=beginReview(reviewLog,{input:text,mode,level:$('level').value,topic:$('topic').value,sourceMode:sourceManager.mode(),model:models[current]?.name,config:activeConfig,previousHandoff:directMode?null:dialogueState.handoff||null,historyBefore:history.length/2,research:{active:!!settings,control:!rawMode,applied:settings,systemPrompt:settings?systemPrompt(settings,$('level').value,$('topic').value):null,promptProfile:settings?.profileId||null,scope:isFree?'free':'reference'}});const started=performance.now();let reviewResult={status:'aborted',reply:null,trace:null};
  try{
  if($('webSearch').checked){

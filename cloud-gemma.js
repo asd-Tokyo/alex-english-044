@@ -39,6 +39,7 @@ export function cloudEngine(getKey,meter,model,settings={},fetcher=fetch,sleeper
   await sleeper(500,signal);
   for(let i=0;i<tries;i++){
    if(stopped||signal?.aborted)throw new DOMException('Stopped','AbortError');
+   if(settings.beforeSend)await settings.beforeSend(signal);
    if(meter?.snapshot().rpmLeft<=0)throw safeError(429,attempts);
    const id=globalThis.crypto?.randomUUID?.()||String(Date.now())+'-'+Math.random();
    if(meter)await meter.start(id);
