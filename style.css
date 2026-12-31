@@ -141,3 +141,9 @@ details:not([open])>summary{min-height:28px;line-height:1.5!important}
 }
 .quota-header{gap:4px 12px}
 .quota-header #quotaTokens{font-weight:700}
+
+/* 見出しの視認性 */
+:root{--summary-ink:#000}
+:root[data-theme="dark"]{--summary-ink:#f5f8fc}
+details>summary{font-size:16px!important;font-weight:800!important;color:var(--summary-ink)!important}
+details:not([open])>summary{font-size:16px!important}
