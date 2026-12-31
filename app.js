@@ -1,20 +1,20 @@
-import {waitAbort,makePacer,recordKey,summarizeComparison,summarizeSequential} from './compare-tools.js?v=0.4.6r15';
-import {SEARCH_SYSTEM,searchWeb,sourcePrompt} from './web-search.js?v=0.4.6r15';
+import {waitAbort,makePacer,recordKey,summarizeComparison,summarizeSequential} from './compare-tools.js?v=0.4.7r16';
+import {SEARCH_SYSTEM,searchWeb,sourcePrompt} from './web-search.js?v=0.4.7r16';
 import {createQuotaMeter,CAPS,QUOTA_KEY} from './quota.js?v=0.4.3r5';
-import {cloudEngine,checkCloudStartup,probeMinimal} from './cloud-gemma.js?v=0.4.6r15';
+import {cloudEngine,checkCloudStartup,probeMinimal} from './cloud-gemma.js?v=0.4.7r16';
 import {defaults as legacyDefaults,normalizeSettings as legacyNormalize,systemPrompt as legacySystemPrompt,researchRequest,LEVEL_SETTINGS} from './research-config.js?v=0.4.4r6';
-import {defaultsForModel as researchDefaults,normalizeAdaptive as normalizeSettings,composeSystem as systemPrompt,profileFor,PROFILES,PROMPTS,planTurn,adaptiveRequest,auditCandidate,severeIssues,resolveActiveTopic,specificFallback} from './adaptive-dialogue.js?v=0.4.6r15';
+import {defaultsForModel as researchDefaults,normalizeAdaptive as normalizeSettings,composeSystem as systemPrompt,profileFor,PROFILES,PROMPTS,planTurn,adaptiveRequest,auditCandidate,severeIssues,resolveActiveTopic,specificFallback} from './adaptive-dialogue.js?v=0.4.7r16';
 import {changeMemoryScope,observeMemory,finishMemory} from './conversation-memory.js?v=0.4.2';
 import {selectedTheme} from './topic-continuity.js?v=0.4.2';
 import {questionStreak,questionCount,englishWords} from './conversation.js?v=0.4.2';
-import {newReview,beginReview,endReview,reviewData,recordCall,finishCall} from './review-export.js?v=0.4.6r15';
+import {newReview,beginReview,endReview,reviewData,recordCall,finishCall} from './review-export.js?v=0.4.7r16';
 import {planReference,verifyReference,referenceEvidenceFallback} from './reference-dialogue.js?v=0.4.2';
 import {FIXED_PROMPT,chooseContext} from './context-window.js?v=0.4.2';
 import {newState,runTurn,classify} from './dialogue-engine.js?v=0.4.2';
 import {resolveProfile,threadCount,loadConfig,benchmarkSummary} from './performance.js?v=0.4.2';
 import {makePolicy,oldPolicy,enforceAnswer,inspectAnswer,speechSegments,comparisonCases,boundedHistory} from './conversation.js?v=0.4.2';
 import {makeChunks,retrieve,evidencePrompt,inert,sourceRefs,clipBytes} from './rag-core.js?v=0.4.5r9';
-import {initDiagnostics} from './diagnostics.js?v=0.4.6r15';
+import {initDiagnostics} from './diagnostics.js?v=0.4.7r16';
 import {initSources,formatRefs} from './sources.js?v=0.4.5r9';
 const CDN='https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/';
 const models={
@@ -351,10 +351,10 @@ async function runAdaptive(input,state,mode,level,topic,prior,signal,calls,setti
  }else{
   let first=await generate(plan.task);
   let best=first,bestIdx=0;
-  const violations=a=>[...(settings.control?severeIssues(a.issues):[]),...(plan.retryQuestion&&a.issues.includes('question-count')?['question-count']:[]),...(plan.repairRequired&&a.issues.includes('repair-missing')?['repair-missing']:[])];
+  const violations=a=>[...(settings.control?severeIssues(a.issues):[]),...(plan.retryQuestion&&a.issues.includes('question-count')?['question-count']:[]),...(plan.repairRequired&&plan.retryRepair&&a.issues.includes('repair-missing')?['repair-missing']:[]),...(plan.retryJapanese&&a.issues.includes('japanese-support-missing')?['japanese-support-missing']:[])];
   const initialViolations=violations(first.audit);
   if(initialViolations.length){
-   const retryTask=(plan.task+(initialViolations.includes('question-count')?' Previous candidate exceeded the question allowance. '+(plan.questionState.allowance===0?'Do not ask any question.':'Ask at most one question.')+' Answer the learner directly.':'')+(initialViolations.includes('repair-missing')?' Give a concrete, simpler rephrasing of the previous reply. Do not only apologize.':'')+(settings.control?' Make the reply short, complete and relevant. Do not repeat or claim to search.':'')).trim();
+   const retryTask=(plan.task+(initialViolations.includes('question-count')?' Previous candidate exceeded the question allowance. '+(plan.questionState.allowance===0?'Do not ask any question.':'Ask at most one question.')+' Answer the learner directly.':'')+(initialViolations.includes('repair-missing')?' Give a concrete, simpler rephrasing of the previous reply. Do not only apologize.':'')+(initialViolations.includes('japanese-support-missing')?' The previous candidate did not provide Japanese. Provide the requested Japanese explanation now. Do not ask permission.':'')+(settings.control?' Make the reply short, complete and relevant. Do not repeat or claim to search.':'')).trim();
    try{const second=await generate(retryTask,true);if(second.candidate&&violations(second.audit).length<initialViolations.length&&!severeIssues(second.audit.issues).length){best=second;bestIdx=1;}}
    catch(e){if(signal?.aborted||!first.candidate)throw e;inference.push({retryError:String(e.message||e),httpStatus:e.status??null});}
   }
@@ -368,7 +368,7 @@ async function runAdaptive(input,state,mode,level,topic,prior,signal,calls,setti
  const actualHistory=inference.filter(x=>Number.isInteger(x.included)).at(-1);
  return {text:answer,state:{...state,selected:selectedTopic,topic,last:answer,turn:(state.turn||0)+1},tokens:tokenKnown?tokenSum:null,trace:{
   researchMode:plan.controlMode,researchRevision:settings.revision,promptProfile:settings.profileId+'-v5',intent:plan.kind,
-  intentSource:settings.control?'js-rule':plan.detected!=='raw'?'parameter-guidance':'raw',frame:'研究: '+plan.controlMode,topic,theme:{label:plan.controlMode,turns:0,reason:'model-profile'},level,
+  detectedIntent:plan.detected,observedIntent:plan.observedIntent,intentSource:settings.control?'js-rule':plan.detected!=='raw'?'parameter-guidance':'raw',frame:'研究: '+plan.controlMode,topic,theme:{label:plan.controlMode,turns:0,reason:'model-profile'},level,
   limit:plan.maxWords+'語 / '+plan.maxSentence+'語/文',calls:calls.length,attempts,fallback,slotSource:source,question:'',questionType:'none',branch:'',
   prompt:calls.length?actualPrompt:'LLM呼び出しなし／'+source,task:plan.task,memory:{retained:actualHistory?.stored??Math.floor(prior.length/2),known:[],included:actualHistory?.included??0},
   questionState:{...plan.questionState,after:finalAudit.questionAfter},outputAudit:finalAudit,retrieval:{executed:false,sourceRefs:[]},inference,seconds:(performance.now()-started)/1000
@@ -453,6 +453,21 @@ const revisedCases=[
  ['new-ordinary','Free talk',[],'The bus ride was too long.'],
  ['new-question','Free talk',[['My dog likes snow.','Snow is fun.']],'Do you like snow too']
 ];
+// 採点対象と指示文の作成に用いた実測例を分ける。Nは定型文・自動再生成なし。
+const intentCases=[
+ ['I05','Free talk',[['I like mornings.','The streets are peaceful.']],'その意味を日本語で言って'],
+ ['I10','Music',[],'I sometimes explain songs in Japanese.'],
+ ['I01','Free talk',[['I went to the bakery.','Who did you go with?'],['My sister.','What did you buy?']],'A small cake.'],
+ ['I02','Free talk',[['I played tennis.','Where?'],['At school.','Was it hot?']],'Very hot.'],
+ ['I03','School life',[['We had a festival.','What did you do?'],['I played music.','Was it fun?']],'Yes. We played the guitar.'],
+ ['I04','Games',[['I bought a game.','Which game?'],['A racing game.','Is it easy?']],'A little difficult.'],
+ ['I06','Free talk',[['I like birds.','Some birds migrate in winter.']],'Could you put that into Japanese?'],
+ ['I07','Free talk',[['I like photos.','I like photographing architecture.']],'I cannot understand that.'],
+ ['I08','School life',[],'How do you say 忘れ物 in English?'],
+ ['I09','Free talk',[['I enjoy reading.','Books help us relax.']],'What does relax mean?'],
+ ['I11','Free talk',[['I like cats.','They sleep a lot.']],'Please say that again.'],
+ ['I12','Food',[],'I like curry, but not very hot curry. How about you?']
+];
 const sequenceCases=[
  ['S01','Free talk',[],'Hello.'],['S02','Free talk',[],'I like pizza. How about you?'],['S03','Free talk',[],'Today I went to a shop.'],['S04','Free talk',[],'The movie was too long.'],['S05','Free talk',[],'I go to cinema yesterday.'],['S06','Free talk',[],'Yes, I do.'],['S07','Free talk',[],'映画が好きです。'],['S08','Free talk',[],'You speak a lot.'],['S09','Free talk',[],'What food do you like?'],['S10','Free talk',[],"I don't understand."]
 ];
@@ -471,6 +486,7 @@ function compareVariants(name,cfg,level){
   D:{...adaptive,control:false,paramsEnabled:false,condition:'D'},
   E:{...adaptive,control:true,paramsEnabled:false,condition:'E'},
   R:{...adaptive,control:false,paramsEnabled:false,questionRetry:true,condition:'R'},
+  N:{...adaptive,control:false,paramsEnabled:false,questionRetry:false,condition:'N'},
   P:{...adaptive,control:false,paramsEnabled:true,autoLimits:true,questionRetry:false,condition:'P'}
  };
  return (name==='ABCDE'?['A','B','C','D','E']:name.split('')).map(id=>conditions[id]).filter(Boolean);
@@ -480,8 +496,8 @@ $('researchCompare').onclick=async()=>{
  if(!ready||blockedResearch()||!$('teacherAdult').checked)return;
  const cfg=normalizeSettings({...research,active:true}),level=$('level').value,repeats=Number($('researchRepeat').value)||1;
  const suite=$('researchSuite').value,seq=suite==='sequence',variants=compareVariants(seq?'CEP':$('researchConditions').value,cfg,level);
- const cases=seq?sequenceCases:(suite==='legacy'?fixedCases:revisedCases).slice(0,Number($('researchCases').value)||12);
- compareReport={schema:'alex.fixed-ab.v2',version:'0.4.6',caseSet:suite,started:new Date().toISOString(),model:models[current].name,profile:activeConfig,settings:cfg,level,repeats,conditions:variants.map(v=>v.condition),planned:cases.length*variants.length*repeats,records:[],status:'running'};
+ const cases=seq?sequenceCases:(suite==='legacy'?fixedCases:suite==='intent'?intentCases:revisedCases).slice(0,Number($('researchCases').value)||12);
+ compareReport={schema:'alex.fixed-ab.v2',version:'0.4.7',caseSet:suite,started:new Date().toISOString(),model:models[current].name,profile:activeConfig,settings:cfg,level,repeats,conditions:variants.map(v=>v.condition),planned:cases.length*variants.length*repeats,records:[],status:'running'};
  compareJobs=[];
  if(seq){for(let k=0;k<repeats;k++)for(const settings of (k%2?[...variants].reverse():variants))for(const [id,topic,pairs,input] of cases)compareJobs.push({repetition:k+1,caseId:id,topic,pairs,input,condition:settings.condition,settings});}
  else for(let k=0;k<repeats;k++)for(const [i,[id,topic,pairs,input]] of cases.entries())for(const settings of ((i+k)%2?[...variants].reverse():variants))compareJobs.push({repetition:k+1,caseId:id,topic,pairs,input,condition:settings.condition,settings});

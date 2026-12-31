@@ -1,4 +1,4 @@
-// v0.4.5 — model-specific conversation configuration, planning and audits.
+// v0.4.7 — model-specific conversation configuration, planning and audits.
 // These rules describe observed behavior, not the model's internal reasoning.
 import {defaults as legacyDefaults,normalizeSettings as legacyNormalize,LEVEL_SETTINGS,PERSONA} from './research-config.js?v=0.4.4r6';
 import {estimateTokens} from './context-window.js?v=0.4.2';
@@ -75,8 +75,9 @@ export function detectIntent(input,prior=[],mode='normal'){
  if(/(?:^|\b)you (?:speak|talk) (?:a lot|alot|too much)|(?:you|your (?:reply|answer|message|sentence)s?)(?: is| are|'re)? too (?:long|wordy)|^too (?:long|wordy)[.!]?$|(?:keep it|answer|reply) (?:short|shorter)|shorter please|^(?:長すぎ|長い)[。!！]?$|短くして|(?:返事|回答|説明|応答).{0,10}(?:長すぎ|長い)|そんなに長い返事/.test(x))return 'shorter';
  if(/^(?:sorry[,.]? ?|pardon[,.?]? ?)?(?:please |can you |could you |will you )?(?:say|repeat|speak|talk)\b.{0,25}(?:again|slowly|once more)|^(?:please )?repeat\b|もう(?:一度|一回)(?:$|[。、 ]|言|話|お願)|ゆっくり(?:$|[。 ]|言|話|お願)/.test(x)&&last)return /slowly|ゆっくり/.test(x)?'slower':'repeat';
  if(/(?:how do (?:you|i) say|how to say).+in english|英語で(?:何|なん|どう)(?:と|言)|英訳して/.test(x))return 'translation';
+ // A report about using Japanese is not a request for Japanese assistance.
+ if(clauses.some(v=>/^(?:(?:please|sorry)\s*[, ]*|(?:can|could|would|will) you\s+)*(?:(?:explain|say|tell|help|answer|speak|write|put).{0,45}(?:in|into) japanese|translate.{0,45}(?:to|into|in) japanese|in japanese(?: please)?|japanese please)(?:,? please)?$|^(?:(?:それ|これ|その意味|この意味|前の文|今の文|その文)を)?日本語(?:で|に)(?:(?:助け|説明|教え|訳|言|話)(?:て|して|って|してほしい|してください|して下さい|てもらえますか|てくれますか)|お願い(?:します)?|説明をお願い(?:します)?|できますか)$/.test(v)))return 'japanese';
  if(/what does .+ mean|(?:what (?:do you mean by|is the meaning of)|meaning of).+|(?:の意味|って何)/.test(x))return 'vocabulary';
- if(/日本語(?:で|に)(?:助け|説明|教え|訳)|(?:explain|say|tell|help|answer|speak|write).{0,30}in japanese|^in japanese|japanese please|translate.+japanese/.test(x))return 'japanese';
  if(/\bi mean\b|not what i (?:asked|meant)|you (?:are|'re) (?:totally )?(?:off|wrong)|you missed|that's not (?:what|right|correct|it\b)|^(?:いや|いえ|ううん)?[、, ]*(?:違う|違います|そうじゃ)/.test(x)&&last)return 'repair';
  if(/(?:don't|do not|can't|cannot) understand(?: (?:you|it|this|that|your \w+|the (?:question|word|words|sentence|meaning)))?[.! ]*$|^(?:it|this|that|your english|the (?:question|word|sentence))(?:'s| is) too difficult|what do you mean|i don't know how|i don.t know what to say|^(?:(?:意味|英語|質問)(?:が|は))?(?:全然|よく)?(?:わから|分から)|難しすぎ|理解できない/.test(x)||mode==='help')return 'clarify';
  if(/(?:give|suggest|choose).{0,15}topic|what (?:should|can) we talk about|話題を/.test(x))return 'topic_suggest';
@@ -130,23 +131,55 @@ const helpKinds=new Set(['translation','vocabulary','japanese','clarify','repair
 export function planTurn({settings,input,prior=[],level='A1',topic='Free talk',mode='normal',profile}){
  const s=normalizeAdaptive(settings),lim=effectiveLimits(s,level),before=consecutiveQuestions(prior);
  // OFF/no parameters is the untouched input condition. It has no semantic routing or direct answers.
- const adaptive=s.control,guided=!adaptive&&(s.paramsEnabled&&s.params.formatOn||['D','R'].includes(s.condition));
+ const adaptive=s.control,guided=!adaptive&&(s.paramsEnabled&&s.params.formatOn||['D','R','N'].includes(s.condition));
+ // N is a separate experimental condition. Keep historical C/D/R/P unchanged.
+ // In ordinary use, only the selected parameter groups activate their own help.
+ const novel=s.condition==='N'||(!s.condition&&s.paramsEnabled&&!adaptive);
+ const intentFirst=novel&&(s.condition==='N'||s.params.supportOn);
+ const naturalQuestions=novel&&(s.condition==='N'||s.params.formatOn);
  const paramGuided=guided&&s.paramsEnabled, retryQuestion=guided&&(s.condition==='R'||(s.paramsEnabled&&s.questionRetry));
- const detected=adaptive||paramGuided?detectIntent(input,prior,mode):'raw',kind=adaptive?detected:'raw';
- const support=(adaptive||paramGuided)&&helpKinds.has(detected),explicit=(adaptive||paramGuided)&&['clarify','japanese'].includes(detected);
+ // Observations are logged even in raw conditions; they do not change raw prompts or candidates.
+ const observedIntent=detectIntent(input,prior,mode);
+ const detected=adaptive||(paramGuided&&!novel)||intentFirst?observedIntent:'raw',kind=adaptive?detected:'raw';
+ const support=(adaptive||paramGuided||intentFirst)&&helpKinds.has(detected),explicit=(adaptive||paramGuided&&!novel)&&['clarify','japanese'].includes(detected)||intentFirst&&s.condition!=='N'&&detected==='clarify';
  let allowance=lim.frequency==='off'||lim.streak===0||before>=lim.streak?0:1,exception=null;
  if(!allowance&&explicit&&lim.frequency!=='off'&&lim.streak>0){allowance=1;exception='explicit_support_request';}
  const currentUser=norm(input);
  const previousUsers=prior.filter(m=>m.role==='user').map(m=>norm(m.content));
  const languagePreference=[...previousUsers,currentUser].reverse().find(x=>['english_only','japanese'].includes(detectIntent(x)))||'';
  const englishOnly=detectIntent(languagePreference)==='english_only';
- const shorten=(adaptive||paramGuided)&&(detected==='shorter'||previousUsers.some(x=>detectIntent(x)==='shorter'));
+ const shorten=(adaptive||paramGuided&&!novel||intentFirst)&&(detected==='shorter'||previousUsers.some(x=>detectIntent(x)==='shorter'));
  const maxWords=shorten?Math.min(lim.words,12):lim.words;
  const p=PROFILES[s.profileId],li=Math.max(0,Object.keys(LEVEL_SETTINGS).indexOf(level)),maxTokens=Math.min(support?profile.support:profile.normal,support?p.support:p.max[li]);
  const directives=[];
- if(adaptive||guided)directives.push(allowance?'At most one follow-up question.':'No follow-up question this turn. Give a relevant comment or the requested answer.');
- if(paramGuided&&detected==='clarify'){directives.push('Rephrase the previous reply NOW in simpler English, preserving its meaning. Do not merely apologize or promise to simplify.');}
- if(paramGuided&&shorten)directives.push('The learner requested shorter replies. Use at most '+maxWords+' English words.');
+ // Explicit requests have priority over follow-up questions. In the new condition,
+ // a question is an option, not an assignment. Do not replace a candidate with a canned line.
+ if(intentFirst){
+  const supportTask={
+   japanese:'Give the requested explanation or translation in Japanese NOW, using the preceding message or the requested content. Do not ask whether Japanese is wanted.',
+   translation:'Provide the requested English expression NOW. Give a short example only if helpful.',
+   vocabulary:'Explain the word in simple English. Give a short example if useful.',
+   clarify:'Rephrase the previous reply NOW in simpler English, preserving its meaning. Do not merely apologize or promise to simplify.',
+   repair:'Address the corrected meaning or question directly; do not move to a new topic.',
+   repeat:'Repeat the previous reply as requested, without adding a different question.',
+   slower:'Repeat the previous reply clearly, without adding a different question.',
+   shorter:'Make this reply shorter and respond to the actual meaning. Do not add an unrelated question.',
+   english_only:'Use English; acknowledge the request briefly.',
+   topic_suggest:'Offer a few concrete topics and let the learner choose.',
+   topic_change:'Follow the requested topic, rather than the old one.',
+   question:'Answer the learner’s question directly first.'
+  };
+  if(supportTask[detected])directives.push(supportTask[detected]);
+ }
+ if(adaptive||guided){
+  if(naturalQuestions&&allowance)directives.push(lim.frequency==='high'
+   ?'Invite the learner to speak with a relevant short question when useful; a question is not required.'
+   :'A follow-up question is optional, not required. '+(lim.frequency==='low'?'Usually finish with a concrete comment. ':'')+'Ask at most one only when it would help the learner continue the current topic. Otherwise finish with a relevant comment. Avoid stock praise or unrelated questions.');
+  else directives.push(allowance?'At most one follow-up question.':'No follow-up question this turn. Give a relevant comment or the requested answer.');
+  if(intentFirst&&support)directives.push('Complete the requested support first; do not add a new question merely to keep the conversation going.');
+ }
+ if(paramGuided&&!novel&&detected==='clarify'){directives.push('Rephrase the previous reply NOW in simpler English, preserving its meaning. Do not merely apologize or promise to simplify.');}
+ if((paramGuided&&!novel||intentFirst)&&shorten)directives.push('The learner requested shorter replies. Use at most '+maxWords+' English words.');
  if(adaptive){
   const instructions={question:'Answer the actual question directly before anything else.',repair:'Acknowledge the specific misunderstanding. Answer the corrected question, not a different question.',clarify:'Rephrase the previous reply using simpler English.',translation:'Provide the requested English expression and if useful a short example.',vocabulary:'Explain the requested word in easy English. One short example if useful.',japanese:'Respond with brief Japanese support about the previous message.',shorter:'Acknowledge the request and use very few words.',english_only:'Acknowledge and use only English.',topic_suggest:'Offer two or three concrete topics, without asking extra questions.',topic_change:'Accept and follow the new topic.',current_fact:'Do not invent current facts. Say current evidence is unavailable.',capability:'Answer accurately: there is no live web access.',chat:'Respond to the learner\'s specific meaning. Do not merely repeat an earlier reply.',repeat:'Repeat the previous message.',slower:'Repeat the previous message; keep it clear.'};
   directives.push(instructions[kind]||instructions.chat);
@@ -157,7 +190,7 @@ export function planTurn({settings,input,prior=[],level='A1',topic='Free talk',m
   const liked=kind==='chat'&&s.profileId!=='G'?preference(input):null;
   if(liked)directives.push('The learner likes '+JSON.stringify(liked)+'. React to that thing. Do not repeat their sentence or claim the same preference automatically.');
  }
- return {input,kind,detected,repairRequired:(paramGuided||adaptive)&&detected==='clarify'&&!!lastOf(prior,'assistant'),retryQuestion,controlMode:adaptive?'adaptive':retryQuestion?'parameter-retry':guided?'parameter-guided':'raw',task:directives.join(' '),questionState:{before,allowance:adaptive||guided?allowance:null,expectedAllowance:allowance,exception},maxWords,maxSentence:Math.min(lim.sentence,maxWords),support,englishOnly,maxTokens:Math.max(16,maxTokens||p.max[li]),direct:adaptive?knownFact(input,s,prior,kind,topic):null,temperature:s.paramsEnabled?s.params.temperature:p.temperature};
+ return {input,kind,detected,observedIntent,repairRequired:(paramGuided&&!novel||adaptive||intentFirst)&&detected==='clarify'&&!!lastOf(prior,'assistant'),retryRepair:s.condition!=='N',japaneseRequired:observedIntent==='japanese',retryJapanese:(intentFirst||adaptive&&!s.condition)&&s.condition!=='N',retryQuestion,controlMode:adaptive?'adaptive':s.condition==='N'?'intent-first-single':retryQuestion?'parameter-retry':guided?'parameter-guided':intentFirst?'parameter-support':'raw',task:directives.join(' '),questionState:{before,allowance:adaptive||guided?allowance:null,expectedAllowance:allowance,exception},maxWords,maxSentence:Math.min(lim.sentence,maxWords),support,englishOnly,maxTokens:Math.max(16,maxTokens||p.max[li]),direct:adaptive?knownFact(input,s,prior,kind,topic):null,temperature:s.paramsEnabled?s.params.temperature:p.temperature};
 }
 export function adaptiveRequest(settings,{profile,level,topic,prior=[],input,plan,task=plan?.task||'',maxTokens=plan?.maxTokens||profile.normal}){
  const s=normalizeAdaptive(settings),system=composeSystem(s,level,topic);
@@ -183,11 +216,12 @@ export function auditCandidate(text,finish,plan,prior=[]){
  const previous=lastOf(prior,'assistant');
  // A repair must include meaningful rephrasing, not just a promise. This is a surface audit, not a semantic pass.
  if(plan.repairRequired){const stripped=norm(text).replace(/\b(?:i am|i'm|i am very) sorry[.! ,]*|\bsorry[.! ,]*|\bi (?:will|'ll) (?:use|speak|say|talk|try).{0,28}(?:easy|simple|slow|short|again)(?: words| english)?[.! ,]*|\blet me (?:try|explain) again[.! ,]*/gi,'').trim();if(!stripped||norm(text)===norm(previous))issues.push('repair-missing');}
- if(previous&&text.length>30&&norm(text)===norm(previous)&&!['repeat','slower'].includes(plan.kind))issues.push('exact-repeat');
+ if(plan.japaneseRequired&&!/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text))issues.push('japanese-support-missing');
+ if(previous&&text.length>30&&norm(text)===norm(previous)&&!['repeat','slower'].includes(plan.kind)&&!['repeat','slower'].includes(plan.detected))issues.push('exact-repeat');
  if(/(?:i can|i will|i have|i've) (?:access|browse|search|searched|retrieved).{0,40}(?:internet|web|the net)/i.test(text))issues.push('unsupported-tool-claim');
  const user=lastOf(prior,'user');
  // This is only a form-level observation, not an automatic semantic score.
- if(!['japanese','translation','vocabulary','clarify'].includes(plan.kind)&&/[（(][^）)\n]*[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}][^）)\n]*[）)]/u.test(text))issues.push('possible-unsolicited-translation');
- return {englishWords:words,questionCount:questions,issues,meaning:'unrated',questionAfter:questions?plan.questionState.before+1:0};
+ if(!['japanese','translation','vocabulary','clarify'].includes(plan.kind)&&!['japanese','translation','vocabulary','clarify'].includes(plan.detected)&&/[（(][^）)\n]*[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}][^）)\n]*[）)]/u.test(text))issues.push('possible-unsolicited-translation');
+ return {englishWords:words,questionCount:questions,issues,japaneseSupportExpected:plan.japaneseRequired===true,japaneseScriptPresent:plan.japaneseRequired?!issues.includes('japanese-support-missing'):null,meaning:'unrated',questionAfter:questions?plan.questionState.before+1:0};
 }
 export const severeIssues=issues=>issues.filter(x=>['empty','token-limit','exact-repeat','unsupported-tool-claim','echo-learner'].includes(x));

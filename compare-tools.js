@@ -11,14 +11,16 @@ export const recordKey=r=>[r.repetition,r.caseId,r.condition].join('|');
 export function summarizeComparison(records){
  const summary={};
  for(const r of records){
-  const c=summary[r.condition]??={registered:0,completed:0,errors:0,llm:0,direct:0,fallback:0,suppressRequired:0,suppressMet:0,bySource:{}};
+  const c=summary[r.condition]??={registered:0,completed:0,errors:0,llm:0,direct:0,fallback:0,suppressRequired:0,suppressMet:0,optionalQuestionScenes:0,optionalQuestionReplies:0,questionReplies:0,japaneseSupportScenes:0,japaneseScriptPresent:0,bySource:{}};
   c.registered++;if(r.status!=='complete'){c.errors++;continue;}c.completed++;
   const t=r.trace||{},src=t.fallback?'fallback':t.calls===0?'direct':'llm';c[src]++;
   const bucket=c.bySource[src]??={count:0,suppressRequired:0,suppressMet:0};bucket.count++;
   const q=t.questionState||{},expected=q.expectedAllowance??q.allowance;
+  if(t.outputAudit?.japaneseSupportExpected){c.japaneseSupportScenes++;if(t.outputAudit.japaneseScriptPresent)c.japaneseScriptPresent++;}
+  if(Number.isInteger(t.outputAudit?.questionCount)){if(t.outputAudit.questionCount>0)c.questionReplies++;if(expected>0){c.optionalQuestionScenes++;if(t.outputAudit.questionCount>0)c.optionalQuestionReplies++;}}
   if(expected===0){c.suppressRequired++;bucket.suppressRequired++;if(t.outputAudit?.questionCount===0){c.suppressMet++;bucket.suppressMet++;}}
  }
- for(const c of Object.values(summary)){c.suppressionRate=c.suppressRequired?c.suppressMet/c.suppressRequired:null;}
+ for(const c of Object.values(summary)){c.suppressionRate=c.suppressRequired?c.suppressMet/c.suppressRequired:null;c.optionalQuestionRate=c.optionalQuestionScenes?c.optionalQuestionReplies/c.optionalQuestionScenes:null;}
  return summary;
 }
 export function summarizeSequential(records){
