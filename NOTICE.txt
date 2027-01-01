@@ -60,3 +60,18 @@ https://github.com/xenova/phonemizer
 Whisper English-only weights — see individual model cards:
 https://huggingface.co/onnx-community/whisper-tiny.en
 https://huggingface.co/onnx-community/whisper-base.en
+
+Additional local models:
+Hugging Face — SmolLM2-360M-Instruct — Apache-2.0
+https://huggingface.co/HuggingFaceTB/SmolLM2-360M-Instruct
+https://huggingface.co/bartowski/SmolLM2-360M-Instruct-GGUF
+Liquid AI — LFM2.5-350M — LFM Open License v1.0
+https://huggingface.co/LiquidAI/LFM2.5-350M-GGUF/blob/main/LICENSE
+https://huggingface.co/LiquidAI/LFM2.5-350M-GGUF
+Google — Gemma 3 270M IT — Gemma Terms
+https://ai.google.dev/gemma/terms
+https://ai.google.dev/gemma/prohibited_use_policy
+https://huggingface.co/ggml-org/gemma-3-270m-it-GGUF
+Qwen Team / Alibaba Cloud — Qwen3.5-0.8B — Apache-2.0
+https://huggingface.co/Qwen/Qwen3.5-0.8B
+https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF

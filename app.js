@@ -3,7 +3,7 @@ import {SEARCH_SYSTEM,searchWeb,sourcePrompt} from './web-search.js?v=0.4.7r16';
 import {createQuotaMeter,CAPS,QUOTA_KEY} from './quota.js?v=0.4.3r5';
 import {cloudEngine,checkCloudStartup,probeMinimal} from './cloud-gemma.js?v=0.4.7r16';
 import {defaults as legacyDefaults,normalizeSettings as legacyNormalize,systemPrompt as legacySystemPrompt,researchRequest,LEVEL_SETTINGS} from './research-config.js?v=0.4.4r6';
-import {defaultsForModel as researchDefaults,normalizeAdaptive as normalizeSettings,composeSystem as systemPrompt,profileFor,PROFILES,PROMPTS,planTurn,adaptiveRequest,auditCandidate,severeIssues,resolveActiveTopic,specificFallback} from './adaptive-dialogue.js?v=0.4.7r16';
+import {defaultsForModel as researchDefaults,normalizeAdaptive as normalizeSettings,composeSystem as systemPrompt,profileFor,PROFILES,PROMPTS,planTurn,adaptiveRequest,auditCandidate,severeIssues,resolveActiveTopic,specificFallback} from './adaptive-dialogue.js?v=0.4.7r17models';
 import {changeMemoryScope,observeMemory,finishMemory} from './conversation-memory.js?v=0.4.2';
 import {selectedTheme} from './topic-continuity.js?v=0.4.2';
 import {questionStreak,questionCount,englishWords} from './conversation.js?v=0.4.2';
@@ -20,12 +20,16 @@ const CDN='https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/';
 const models={
  lite:{label:'Qwen2.5 Lite',size:400,name:'Qwen2.5-0.5B-Instruct-Q4_K_M.gguf',repo:'Qwen2.5-0.5B-Instruct-GGUF'},
  mini:{label:'SmolLM2 Mini',size:105,name:'SmolLM2-135M-Instruct-Q4_K_M.gguf',repo:'SmolLM2-135M-Instruct-GGUF'},
+ lfm350:{label:'LFM2.5 350M',size:219,name:'LFM2.5-350M-QAD-Q4_0.gguf',repo:'LFM2.5-350M-GGUF',owner:'LiquidAI'},
+ smol360:{label:'SmolLM2 360M',size:271,name:'SmolLM2-360M-Instruct-Q4_K_M.gguf',repo:'SmolLM2-360M-Instruct-GGUF'},
+ gemma270:{label:'Gemma 3 270M（端末内）',size:292,name:'gemma-3-270m-it-Q8_0.gguf',repo:'gemma-3-270m-it-GGUF',owner:'ggml-org'},
+ qwen35:{label:'Qwen3.5 0.8B',size:533,name:'Qwen3.5-0.8B-Q4_K_M.gguf',repo:'Qwen3.5-0.8B-GGUF',owner:'unsloth'},
  llama:{label:'Llama 3.2 1B',size:808,name:'Llama-3.2-1B-Instruct-Q4_K_M.gguf',repo:'Llama-3.2-1B-Instruct-GGUF'},
  standard:{label:'Qwen2.5 Standard',size:986,name:'Qwen2.5-1.5B-Instruct-Q4_K_M.gguf',repo:'Qwen2.5-1.5B-Instruct-GGUF'},
  gemma:{label:'Gemma 4 26B（Google）',size:0,name:'gemma-4-26b-a4b-it',cloud:true},
  gemma31:{label:'Gemma 4 31B（Google・予備）',size:0,name:'gemma-4-31b-it',cloud:true}
 };
-for(const m of Object.values(models))if(!m.cloud)m.url=`https://huggingface.co/bartowski/${m.repo}/resolve/main/${m.name}`;
+for(const m of Object.values(models))if(!m.cloud)m.url=`https://huggingface.co/${m.owner||'bartowski'}/${m.repo}/resolve/main/${m.name}`;
 const $=id=>document.getElementById(id), selected=()=>document.querySelector('input[name=model]:checked').value;
 let lib, manager, engine, ready=false, busy=false, current='', history=[], controller, lastAnswer='', recognition=null, preparing=false, tts=false, live=false, liveTimer=null, speechEpoch=0, micEpoch=0, micTimer=null, utterance=null, stopMicNow=null;
 // モデル取得の中止は会話の停止と区別し、対応するAbortControllerだけを操作する。
@@ -240,8 +244,8 @@ function controls(){
  $('modeHint').textContent=audio?'音声入力・読み上げ・文字入力':'文字入力・文字応答';
  const locked=busy||preparing||!!recognition||tts||live;$('webSearch').disabled=locked;$('webProvider').disabled=locked;for(const id of researchFieldIds)$(id).disabled=locked;$('researchCompare').disabled=locked||!ready||!$('teacherAdult').checked;$('researchCompareResume').disabled=locked||!ready||!compareReport||compareReport.status==='complete'||compareReport.model!==models[current]?.name;$('researchRepeat').disabled=locked;$('researchConditions').disabled=locked;$('researchCases').disabled=locked;$('researchSuite').disabled=locked;
  $('llamaConsent').hidden=selected()!=='llama';$('acceptLlama').disabled=locked||(ready&&current==='llama');
- for(const id of ['cached','download','cacheDownload','check','local','remove','unload','backend','threads','profile','file','reset','topic','level'])$(id).disabled=locked;
- document.querySelectorAll('input[name=model]').forEach(x=>x.disabled=locked);
+ for(const id of ['cached','download','cacheDownload','check','local','remove','refreshStoredModels','unload','backend','threads','profile','file','reset','topic','level'])$(id).disabled=locked;
+ document.querySelectorAll('input[name=model],button[data-cache-delete]').forEach(x=>x.disabled=locked);
  if(selected()==='llama'&&!$('acceptLlama').checked){for(const id of ['cached','download','cacheDownload','local'])$(id).disabled=true;}
  $('message').disabled=(audio&&busy)||preparing||!!recognition; $('ragMode').disabled=locked; $('sourceScope').disabled=locked;
  for(const id of ['send','start'])$(id).disabled=busy||preparing||!!recognition;
@@ -260,7 +264,49 @@ function controls(){
 function updateProfile(){const p=requestedProfile(),d=device(),n=threadCount(p,$('threads').value,d);$('profileBadge').textContent='・'+p.label;$('profileInfo').textContent=`${p.label} / RAM ${Number.isFinite(d.memory)?'約'+d.memory+'GB（参考値）':'不明'} / ctx ${p.context} / batch ${p.batch} / ${n}スレッド / 生成上限 ${p.normal}/${p.support} tokens（B2/C1自由会話 ${p.key==='low'?'128/128':'160/192'}） / 資料 ${p.evidence}B${p.key==='low'&&['standard','llama'].includes(selected())?' / 4GB級端末ではMiniまたはLiteを先に検証してください。':''}`;$('activeProfile').textContent=activeConfig?`稼働中：${activeConfig.profile.label} / ctx ${activeConfig.profile.context} / batch ${activeConfig.profile.batch} / ${activeConfig.threads}スレッド${activeConfig.profile.key!==p.key||activeConfig.requestedThreads!==$('threads').value||activeConfig.backend!==$('backend').value?'（設定変更は次回起動時）':''}`:'稼働中の設定：なし';if(isCloud(current))$('activeProfile').textContent='稼働中：Google API / ctx 比較用 '+activeConfig.profile.context+' / ローカルCPUスレッド不使用';}
 function env(){ $('env').textContent=`WebGPU: ${navigator.gpu?'認識あり':'なし'} / マルチスレッド条件: ${device().isolated&&device().shared?'あり':'なし（1スレッドで実行）'} / 論理CPU: ${navigator.hardwareConcurrency||'不明'}`; }
 async function setup(){if(!isSecureContext)throw Error('HTTPSまたはlocalhostで開いてください。');if(!lib)lib=await import(CDN+'index.js');if(!manager)manager=new lib.ModelManager();}
-async function lookup(){await setup();const list=await manager.getModels();for(const [key,m] of Object.entries(models)){if(m.cloud)continue;$(key+'Cache').textContent=list.some(x=>x.url===m.url)?'保存状況：保存済み':'保存状況：未保存';}return list;}
+// モデル選択と保存データの管理を分離します。旧版で取得したファイル、未完了の
+// ファイルも列挙します。同じオリジンの別アプリのファイルを一括削除しません。
+async function cachedFiles(){
+ await setup();
+ const entries=await manager.cacheManager.list(), valid=await manager.getModels(), known=new Map();
+ for(const m of Object.values(models)){if(!m.cloud)known.set(await manager.cacheManager.getNameFromURL(m.url),m);}
+ return entries.map(f=>{
+  const m=known.get(f.name)||Object.values(models).find(m=>!m.cloud&&f.metadata?.originalURL===m.url);
+  const url=f.metadata?.originalURL||m?.url||'';
+  return {name:f.name,label:m?.label||f.name.replace(/^[a-f\d]{40,64}_/i,''),size:f.size,known:!!m,
+   url,complete:valid.some(x=>x.url===url),modelName:m?.name||''};
+ });
+}
+function renderSavedFiles(files){
+ const box=$('storedModelsList');box.replaceChildren();if(!files.length){box.textContent='保存済みLLMはありません。';return;}
+ const total=files.reduce((sum,f)=>sum+Math.max(0,f.size||0),0);
+ const heading=document.createElement('p');heading.className='note';heading.textContent=files.length+'件 / 合計 約'+(total/1e6).toFixed(1)+' MB';box.append(heading);
+ for(const f of files){
+  const row=document.createElement('div');row.className='stored-model-row';
+  const label=document.createElement('span');label.textContent=f.label+' / 約'+(f.size/1e6).toFixed(1)+' MB / '+(f.complete?'保存済み':'未完了または旧形式')+(f.known?'':'（その他の保存ファイル）');
+  const button=document.createElement('button');button.type='button';button.className='quiet';button.textContent='削除';button.dataset.cacheDelete='true';button.setAttribute('aria-label',f.label+' を削除');
+  button.onclick=()=>deleteStoredFile(f);row.append(label,button);box.append(row);
+ }
+}
+async function refreshStoredFiles(){
+ const files=await cachedFiles();renderSavedFiles(files);
+ for(const [key,m] of Object.entries(models)){if(m.cloud)continue;const found=files.find(f=>f.url===m.url);
+  $(key+'Cache').textContent='保存状況：'+(found?(found.complete?'保存済み':'未完了'):'未保存');}
+ return files;
+}
+async function lookup(){await setup();const list=await manager.getModels();await refreshStoredFiles();return list;}
+async function deleteStoredFile(f){
+ if(busy||preparing||recognition||tts||live)return;
+ if(!confirm(f.label+'（約'+(f.size/1e6).toFixed(1)+' MB）をブラウザから削除しますか？'+(f.known?'':'\n他のアプリの保存ファイルでないことをご確認ください。')))return;
+ busy=true;controls();try{
+  // 使用中のファイルだけ、モデルを停止してから削除します。
+  if(ready&&!isCloud(current)&&(f.url===models[current]?.url||!f.known))await dispose();
+  await manager.cacheManager.delete(f.name);
+  const remaining=await refreshStoredFiles();if(remaining.some(x=>x.name===f.name))throw Error('ファイルが残っています。別のタブを閉じて再試行してください。');
+  $('storedModelsStatus').textContent=f.label+' を削除しました。';setStatus('保存データを削除しました。');
+ }catch(e){$('storedModelsStatus').textContent='削除できません：'+e.message;}
+ finally{busy=false;controls();}
+}
 async function dispose(){ready=false;current='';activeConfig=null;$('benchResult').textContent='モデル起動後に測定できます。';if(engine){const old=engine;engine=null;await old.exit();}}
 function resetChat(){dialogueState=newState();contextPersona=personaKey(research);freeRecords=[];rawSinceControl=false;reviewLog=newReview();$('reviewBox').hidden=true;$('reviewText').value='';$('reviewStatus').textContent='';refreshReview();$('dialogueTrace').textContent='まだ会話がありません。';sourceManager.reset();history=[];transcriptEntries=[];clearCopy();lastAnswer='';$('chat').replaceChildren();$('metrics').textContent='生成時間・トークン数：—';stopTTS();}
 function progress({loaded,total}){const el=$('progress');el.hidden=false;if(total>0){el.value=Math.min(100,100*loaded/total);setStatus(`取得中 ${Math.round(loaded/1e6)} / ${Math.round(total/1e6)} MB (${Math.floor(el.value)}%)`);}else{el.removeAttribute('value');setStatus(`取得中 ${Math.round(loaded/1e6)} MB`);}}
@@ -296,7 +342,10 @@ async function load(kind){if(busy)return;const key=selected(),m=models[key];if(m
  next=new lib.Wllama({default:CDN+'wasm/wllama.wasm'},{modelManager:manager,allowOffline:true});
  const gpu=$('backend').value==='gpu';if(gpu&&!navigator.gpu)throw Error('WebGPU非対応です。CPUを選択してください。');
  const profile=requestedProfile(),threads=threadCount(profile,$('threads').value,device());
- await next.loadModel(source,loadConfig(profile,threads,gpu));if(signal.aborted)throw new DOMException('Stopped','AbortError');engine=next;next=null;ready=true;current=key;syncResearchModel(key,true);activeConfig={profile,threads:engine.getNumThreads(),requestedThreads:$('threads').value,backend:$('backend').value};$('benchResult').textContent='このモデル・設定で測定できます。';setStatus(`${m.label} 起動完了 / ${gpu?'WebGPU（指定）':'CPU指定'} / ${engine.getNumThreads()}スレッド`);$('cloudBackup').hidden=true;$('cloudConversationError').hidden=true;try{await lookup();}catch(e){console.warn(e);}
+ // Qwen3.5 0.8B は思考なしの会話用。モデル既定テンプレートの thinking 引数も明示します。
+ const config=loadConfig(profile,threads,gpu);
+ if(key==='qwen35')Object.assign(config,{reasoning:false,default_template_kwargs:{enable_thinking:false}});
+ await next.loadModel(source,config);if(signal.aborted)throw new DOMException('Stopped','AbortError');engine=next;next=null;ready=true;current=key;syncResearchModel(key,true);activeConfig={profile,threads:engine.getNumThreads(),requestedThreads:$('threads').value,backend:$('backend').value};$('benchResult').textContent='このモデル・設定で測定できます。';setStatus(`${m.label} 起動完了 / ${gpu?'WebGPU（指定）':'CPU指定'} / ${engine.getNumThreads()}スレッド`);$('cloudBackup').hidden=true;$('cloudConversationError').hidden=true;try{await lookup();}catch(e){console.warn(e);}
  }catch(e){if(!signal.aborted)console.error(e);if(next)try{await next.exit();}catch{}const cancelledDownload=signal.aborted&&localDownload?.phase==='download';setStatus(cancelledDownload?'ダウンロードをキャンセルしました。別のモデルを選べます。':signal.aborted?'起動を停止しました。':'起動エラー：'+(e.message||e),!signal.aborted);
  }finally{localDownload=null;controller=null;busy=false;$('progress').hidden=true;controls();}}
 function bubble(role,text,refs=[]){const timestamp=localTimestamp(new Date());transcriptEntries.push({role,text,refs,timestamp});updateCopy();const box=document.createElement('article');box.className='bubble '+role;const who=document.createElement('div');who.className='who';who.textContent=role==='user'?'You':'Alex';const clock=document.createElement('time');clock.className='chat-timestamp';clock.dateTime=timestamp.iso;clock.textContent=timestamp.time;clock.title=timestamp.full;clock.setAttribute('aria-label',timestamp.full);who.append(' ',clock);const content=document.createElement('div');content.className='content';content.textContent=text;box.append(who,content);if(role==='assistant'){const b=document.createElement('button');b.type='button';b.textContent='▶ もう一度';b.onclick=()=>{if(!voiceMode()||busy||recognition||preparing)return;clearLiveTimer();speak(text);};box.append(b);if(refs.some(r=>r.kind==='web')){const d=document.createElement('details');d.className='answer-sources';d.open=true;const summary=document.createElement('summary');summary.textContent='検索で取得した参照元';d.append(summary);for(const r of refs){const row=document.createElement('div'),a=document.createElement('a');a.href=r.url;a.textContent='['+r.label+'] '+r.title;a.target='_blank';a.rel='noopener noreferrer';row.append(a);if(r.license){const c=document.createElement('a');c.href='https://creativecommons.org/licenses/by-sa/4.0/';c.target='_blank';c.rel='noopener noreferrer';c.textContent=' ／ Wikipedia contributors ／ '+r.license;row.append(c);}d.append(row);}box.append(d);}else sourceManager.appendRefs(box,refs);}$('chat').querySelector('.empty')?.remove();$('chat').append(box);$('chat').scrollTop=$('chat').scrollHeight;return box;}
@@ -342,7 +391,7 @@ async function runLegacyRaw(input,state,level,topic,prior,signal,calls,settings)
  const streak=custom?p.streak:2,questionLimit=custom&&p.questions==='off'||streak===0||questionStreak(prior)>=streak?0:1;
  const task=generic?`Respond to the actual learner intent. Aim for ${words} English words total, ${sentence} per sentence. ${questionLimit?'At most one follow-up question.':'No follow-up question this turn; use a statement or give the requested support.'} Do not introduce any character facts beyond the current system persona.`:'';
  const q=researchRequest(settings,{profile,level,topic,prior,input,task,maxTokens:settings.fixedMax||Math.min(128,profile.normal)});
- const params={max_tokens:q.maxTokens,temperature:q.temperature,top_p:0.9,cache_prompt:true,stream:false};
+ const params={max_tokens:q.maxTokens,temperature:q.temperature,top_p:0.9,cache_prompt:true,stream:false,...(current==='qwen35'?{chat_template_kwargs:{enable_thinking:false}}:current==='lfm350'?{top_k:50,repeat_penalty:1.05}:{})};
  const t=performance.now(),call=recordCall(calls,q.options,params);
  let res;try{res=await engine.createChatCompletion({...q.options,...params,abortSignal:signal});}catch(e){call.status='error';call.error=String(e.message||e);throw e;}
  if(signal?.aborted){call.status='aborted';throw new DOMException('Stopped','AbortError');}
@@ -363,7 +412,8 @@ async function runAdaptive(input,state,mode,level,topic,prior,signal,calls,setti
  const generate=async(task,forceRetry=false)=>{
   const q=adaptiveRequest(settings,{profile,level,topic,prior,input,plan,task});
   actualPrompt=q.options.messages[0].content;
-  const params={max_tokens:q.maxTokens,temperature:forceRetry?Math.min(.2,q.temperature):q.temperature,top_p:.9,cache_prompt:true,stream:false};
+  const params={max_tokens:q.maxTokens,temperature:forceRetry?Math.min(.2,q.temperature):q.temperature,top_p:.9,cache_prompt:true,stream:false,
+    ...(current==='qwen35'?{chat_template_kwargs:{enable_thinking:false}}:current==='lfm350'?{top_k:50,repeat_penalty:1.05}:{})};
   const t=performance.now(),call=recordCall(calls,q.options,params);
   let res;try{res=await engine.createChatCompletion({...q.options,...params,abortSignal:signal});}catch(e){call.status='error';call.error=String(e.message||e);throw e;}
   if(signal?.aborted){call.status='aborted';throw new DOMException('Stopped','AbortError');}
@@ -383,7 +433,7 @@ async function runAdaptive(input,state,mode,level,topic,prior,signal,calls,setti
   const violations=a=>[...(settings.control?severeIssues(a.issues):[]),...(plan.retryQuestion&&a.issues.includes('question-count')?['question-count']:[]),...(plan.repairRequired&&plan.retryRepair&&a.issues.includes('repair-missing')?['repair-missing']:[]),...(plan.retryJapanese&&a.issues.includes('japanese-support-missing')?['japanese-support-missing']:[])];
   const initialViolations=violations(first.audit);
   if(initialViolations.length){
-   const retryTask=(plan.task+(initialViolations.includes('question-count')?' Previous candidate exceeded the question allowance. '+(plan.questionState.allowance===0?'Do not ask any question.':'Ask at most one question.')+' Answer the learner directly.':'')+(initialViolations.includes('repair-missing')?' Give a concrete, simpler rephrasing of the previous reply. Do not only apologize.':'')+(initialViolations.includes('japanese-support-missing')?' The previous candidate did not provide Japanese. Provide the requested Japanese explanation now. Do not ask permission.':'')+(settings.control?' Make the reply short, complete and relevant. Do not repeat or claim to search.':'')).trim();
+   const retryTask=(plan.task+(initialViolations.includes('question-count')?' Previous candidate exceeded the question allowance. '+(plan.questionState.allowance===0?'Do not ask any question.':'Ask at most one question.')+' Answer the learner directly.':'')+(initialViolations.includes('repair-missing')?' Give a concrete, simpler rephrasing of the previous reply. Do not only apologize.':'')+(initialViolations.includes('japanese-support-missing')?' The previous candidate did not provide Japanese. Provide the requested Japanese explanation now. Do not ask permission.':'')+(settings.control?' Make the reply short, complete and relevant. Do not repeat or claim to search.':'')+(plan.localOptimized&&initialViolations.includes('exact-repeat')?' The last reply is a repetition. Answer the current message in a new sentence.':'')+(plan.localOptimized&&initialViolations.includes('echo-learner')?' Answer the learner instead of copying the last message.':'')).trim();
    try{const second=await generate(retryTask,true);if(second.candidate&&violations(second.audit).length<initialViolations.length&&!severeIssues(second.audit.issues).length){best=second;bestIdx=1;}}
    catch(e){if(signal?.aborted||!first.candidate)throw e;inference.push({retryError:String(e.message||e),httpStatus:e.status??null});}
   }
@@ -396,7 +446,7 @@ async function runAdaptive(input,state,mode,level,topic,prior,signal,calls,setti
  if(signal?.aborted)throw new DOMException('Stopped','AbortError');
  const actualHistory=inference.filter(x=>Number.isInteger(x.included)).at(-1);
  return {text:answer,state:{...state,selected:selectedTopic,topic,last:answer,turn:(state.turn||0)+1},tokens:tokenKnown?tokenSum:null,trace:{
-  researchMode:plan.controlMode,researchRevision:settings.revision,promptProfile:settings.profileId+'-v5',intent:plan.kind,
+  researchMode:plan.controlMode,researchRevision:settings.revision,promptProfile:settings.profileId+(isCloud(current)?'-v5':'-v6'),intent:plan.kind,
   detectedIntent:plan.detected,observedIntent:plan.observedIntent,intentSource:settings.control?'js-rule':plan.detected!=='raw'?'parameter-guidance':'raw',frame:'研究: '+plan.controlMode,topic,theme:{label:plan.controlMode,turns:0,reason:'model-profile'},level,
   limit:plan.maxWords+'語 / '+plan.maxSentence+'語/文',calls:calls.length,attempts,fallback,slotSource:source,question:'',questionType:'none',branch:'',
   prompt:calls.length?actualPrompt:'LLM呼び出しなし／'+source,task:plan.task,memory:{retained:actualHistory?.stored??Math.floor(prior.length/2),known:[],included:actualHistory?.included??0},
@@ -835,7 +885,9 @@ $('installSpeech').onclick=async()=>{if(usesWhisper()){await prepareASR();return
 $('clearVoiceLog').onclick=()=>{$('voiceLog').textContent='';};
 $('live').onclick=()=>{if(!voiceMode())return;if(live){pauseLive();cancelMic();stopTTS();controller?.abort();voiceStatus('連続音声会話を終了しました。');return;}if(!ready||busy||recognition||preparing)return;live=true;controls();mic();};
 $('cancelModelDownload').onclick=cancelModelDownload;$('cached').onclick=()=>load('cached');$('download').onclick=()=>load('download');$('cacheDownload').onclick=()=>load('cacheDownload');$('local').onclick=()=>load('local');$('check').onclick=async()=>{busy=true;controls();try{await lookup();setStatus('保存状況を確認しました。');}catch(e){setStatus(e.message,true);}finally{busy=false;controls();}};
-$('remove').onclick=async()=>{if(!confirm('選択したモデルのブラウザ保存データを削除しますか？'))return;busy=true;controls();try{const list=await lookup();if(current===selected())await dispose();const m=list.find(x=>x.url===selectedModel().url);if(m)await m.remove();await lookup();setStatus('選択モデルのキャッシュを削除しました。');}catch(e){setStatus(e.message,true);}finally{busy=false;controls();}};
+$('refreshStoredModels').onclick=async()=>{if(busy)return;busy=true;controls();try{await refreshStoredFiles();$('storedModelsStatus').textContent='保存状況を確認しました。';}catch(e){$('storedModelsStatus').textContent=e.message;}finally{busy=false;controls();}};
+$('storedModels').addEventListener('toggle',()=>{if($('storedModels').open&&!busy)$('refreshStoredModels').click();});
+$('remove').onclick=async()=>{if(busy)return;try{const files=await cachedFiles(),f=files.find(x=>x.url===selectedModel().url);if(f)await deleteStoredFile(f);else setStatus('このモデルの保存データはありません。');}catch(e){setStatus(e.message,true);}};
 $('unload').onclick=async()=>{busy=true;controls();try{await dispose();setStatus('AIを停止しました。保存済みモデルは削除していません。');}catch(e){setStatus(e.message,true);}finally{busy=false;controls();}};
 // 送信できない場合も理由を表示し、入力文は消さない。
 function guideConversation(){

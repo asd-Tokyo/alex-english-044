@@ -150,3 +150,9 @@ details:not([open])>summary{font-size:16px!important}
 
 /* モデルの取得中だけ進捗と中止ボタンを表示。小さい画面では折り返す。 */
 .model-download-controls{align-items:center;flex-wrap:wrap;gap:8px}.model-download-controls[hidden],#cancelModelDownload[hidden],#progress[hidden]{display:none!important}.model-download-controls progress{flex:1 1 180px;min-width:0;width:auto;margin:0}.model-download-controls #cancelModelDownload{flex:0 1 auto;min-height:40px;border:1px solid currentColor;font-weight:700;white-space:normal}
+
+/* 旧モデルは詳細にまとめ、各保存ファイルは独立して管理できるようにする。 */
+#oldModels,#storedModels{margin:10px 0}
+.stored-model-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid var(--line)}
+.stored-model-row span{overflow-wrap:anywhere;min-width:0}
+.stored-model-row button{flex:none}

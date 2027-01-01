@@ -6,14 +6,34 @@ import {englishWords,questionCount} from './conversation.js?v=0.4.2';
 export const PROMPTS=Object.freeze({
  G:'Be a friendly English conversation partner, not an interviewer. Answer the learner\'s actual question or request first. React to one concrete detail; share a relevant thought or example. Accept different opinions. Make natural topic changes. Use English for ordinary conversation, even if the learner writes Japanese. Translate or use Japanese only when explicitly requested or when the selected support mode calls for it. On misunderstanding, acknowledge the specific problem and clarify it simply. Keep replies short. Follow the current level and question allowance. Follow the current fictional persona, if supplied. Do not invent facts, claim access to unavailable tools, or repeat yourself. Correct only when requested or needed for understanding. Return only the conversational reply.',
  Q:'Be a friendly English chat partner. Answer the learner\'s question first. React to their actual meaning. Use short, easy English. Do not repeat yourself. Use the given character facts. Do not invent facts. Use Japanese only for requested support. Follow the current task. Reply only with the answer.',
+ S360:'Have a short English conversation. Answer the question first. React to the learner’s meaning. Follow only the given fictional facts. Explain or rephrase when asked. Output only your reply.',
+ L350:'Answer the learner directly in simple English. Use the supplied facts, and do not invent. Respond to the latest message. Give an example or translation when asked. Output one brief conversational reply.',
+ G270:'You are an English chat partner. Answer the question in easy English. If asked, explain or translate. Use only the supplied character facts. Reply briefly, without labels.',
+ Q35:'Have a natural English conversation. Answer the user’s intent first. Respond to one specific detail. Use the supplied persona consistently. Explain simply when asked. Output only the final reply, not reasoning.',
+ QL:'Answer the learner’s actual question in easy English. Give a specific, short reply. Use only the supplied facts. Explain or translate when asked. No other text.',
+ QS:'Be a friendly English conversation partner. Answer requests first. Respond to one detail and share a relevant thought. Use the supplied character facts. Clarify or translate when asked. Reply only as the conversation partner.',
+ LL:'Chat with the learner in short natural English. Answer their question first, then react to one detail. Keep the given persona consistent. Clarify when asked. Return only your reply.',
  S:'Talk with the learner in easy English. Answer the question. Be brief. Use only the given character facts. Follow the current task. Do not repeat. Do not claim internet access.'
 });
+// 超小型3モデルは、予備試行で再生成による改善が安定せず、初期値をOFFとする。
+// ONに切り替えれば従来と同じ比較試験ができる。
 export const PROFILES=Object.freeze({
  G:{label:'Gemma・自由会話',temperature:.4,control:false,max:[128,128,160,224,224],support:192},
  Q:{label:'Qwen系・短文と意図補助',temperature:.3,control:true,max:[64,80,96,128,128],support:96},
- S:{label:'SmolLM2・最小指示',temperature:.2,control:true,max:[48,56,64,96,96],support:64}
+ S:{label:'SmolLM2 135M・最小指示',temperature:.2,control:false,max:[48,56,64,96,96],support:64,history:2},
+ S360:{label:'SmolLM2 360M・簡潔対話',temperature:.25,control:false,max:[64,80,96,112,128],support:96,history:3},
+ L350:{label:'LFM2.5 350M・直接応答',temperature:.1,control:true,max:[64,80,96,112,128],support:96,history:3},
+ G270:{label:'Gemma 3 270M・短い明示指示',temperature:.2,control:false,max:[48,64,80,96,112],support:80,history:2},
+ Q35:{label:'Qwen3.5 0.8B・非思考対話',temperature:.3,control:true,max:[96,112,128,160,192],support:128,history:5},
+ QL:{label:'Qwen2.5 0.5B・短文と意図補助',temperature:.25,control:true,max:[64,80,96,112,128],support:96,history:3},
+ QS:{label:'Qwen2.5 1.5B・文脈対話',temperature:.35,control:true,max:[80,96,128,160,192],support:128,history:5},
+ LL:{label:'Llama 3.2 1B・英語対話',temperature:.3,control:true,max:[80,96,112,144,160],support:112,history:4}
 });
-export function profileFor(model){return /gemma/i.test(model)?'G':/mini|smollm/i.test(model)?'S':'Q';}
+// 私はクラウド版Gemma 4と端末内Gemma 3を取り違えないよう、モデルIDを明示して分類する。
+const MODEL_PROFILES=Object.freeze({gemma:'G',gemma31:'G',mini:'S',smol360:'S360',lfm350:'L350',gemma270:'G270',qwen35:'Q35',lite:'QL',standard:'QS',llama:'LL'});
+export function profileFor(model){return MODEL_PROFILES[String(model).toLowerCase()]||'Q';}
+const optimizedLocal=s=>s.profileId!=='G'&&!s.condition;
+const shortProfile=s=>optimizedLocal(s)&&['S','S360','L350','G270','QL'].includes(s.profileId);
 export function defaultsForModel(model='gemma'){
  const profileId=profileFor(model),p=PROFILES[profileId],d=legacyDefaults();
  return {...d,modelKey:model,profileId,base:PROMPTS[profileId],control:p.control,autoLimits:true,questionRetry:false,params:{...d.params,temperature:p.temperature}};
@@ -29,6 +49,13 @@ export function effectiveLimits(settings,level){
 const conditional=(s,group)=>s.paramsEnabled&&s.params[group];
 export function composeSystem(settings,level='A1',topic='Free talk'){
  const s=normalizeAdaptive(settings),p=s.params,k=s.profileId;
+ // 小型モデルへの標準指示は簡潔にする。研究条件・カスタム指示・明示的な
+ // パラメーター設定では、それぞれの指示内容を保つ。
+ if(shortProfile(s)&&!s.paramsEnabled&&s.base===PROMPTS[k]&&!s.extra.trim()&&s.persona!=='custom'){
+  const personaLine=s.persona==='alex'?'You are Alex, a fictional Canadian friend, 24. You live in Vancouver, work in IT, studied in Japan, and like miso ramen, sci-fi, J-pop, K-pop, games and cameras.':'No fictional persona. Do not invent biography.';
+  const limits=effectiveLimits(s,level);
+  return [personaLine,s.base,'Level '+level+', '+limits.words+' words max; short sentences.'+(topic==='Free talk'?'':' Topic: '+topic+'.'),'Use English. Japanese only on request. Correct only on request or blocked meaning. No web access or private information.'].join('\n');
+ }
  const parts=['You cannot browse the web in this conversation. Do not claim a search or invent evidence. Do not request private personal information.'];
  const persona=s.persona==='alex'?(k==='G'?PERSONA:'Alex, fictional Canadian friend, 24, Vancouver, IT, studied in Japan; likes miso ramen, sci-fi, J-pop, K-pop, games, cameras.'):s.persona==='custom'&&s.personaText.trim()?s.personaText:'No fictional persona is assigned. Do not invent personal biographical facts.';
  parts.push(persona);
@@ -109,6 +136,17 @@ export function knownFact(input,settings,prior,kind,topic){
  }
  return null;
 }
+// 複合質問や教師の独自設定を定型文で遮らない。既知の人物情報など、
+// 単独の明確な問いと一致する場合だけ直接応答を許す。
+function localDirect(input,s,prior,kind,topic){
+ if(s.base!==PROMPTS[s.profileId]||s.extra.trim()||s.persona==='custom'||s.paramsEnabled)return null;
+ const x=norm(input).replace(/[.!?。！？]+$/,'').trim();
+ if(['repeat','slower'].includes(kind)&&/^(?:(?:please|can you|could you)\s+)?(?:repeat(?: that| it)?|say (?:that|it) again|speak slowly|もう(?:一度|一回)(?:言って|お願い)?|ゆっくり(?:言って|お願い)?)$/.test(x))return knownFact(input,s,prior,kind,topic);
+ if(kind==='capability'&&/^(?:can|could|do) you (?:browse|search|access) (?:the )?(?:web|internet)$/.test(x))return knownFact(input,s,prior,kind,topic);
+ if(kind!=='question'||s.persona!=='alex')return null;
+ if(!/^(?:who are you|what is your name|where (?:do you live|are you from)|how old are you|what (?:is your job|do you do for work)|what (?:kind of )?(?:movies|music) do you like|what (?:kind|type|flavor) of ramen do you like|what ramen do you like|what is your favorite ramen)$/.test(x))return null;
+ return knownFact(input,s,prior,kind,topic);
+}
 export function resolveActiveTopic(selected,state,input){
  const base=state?.selected===selected?state.topic:selected;
  if(detectIntent(input)!=='topic_change')return base||'Free talk';
@@ -182,22 +220,38 @@ export function planTurn({settings,input,prior=[],level='A1',topic='Free talk',m
  if((paramGuided&&!novel||intentFirst)&&shorten)directives.push('The learner requested shorter replies. Use at most '+maxWords+' English words.');
  if(adaptive){
   const instructions={question:'Answer the actual question directly before anything else.',repair:'Acknowledge the specific misunderstanding. Answer the corrected question, not a different question.',clarify:'Rephrase the previous reply using simpler English.',translation:'Provide the requested English expression and if useful a short example.',vocabulary:'Explain the requested word in easy English. One short example if useful.',japanese:'Respond with brief Japanese support about the previous message.',shorter:'Acknowledge the request and use very few words.',english_only:'Acknowledge and use only English.',topic_suggest:'Offer two or three concrete topics, without asking extra questions.',topic_change:'Accept and follow the new topic.',current_fact:'Do not invent current facts. Say current evidence is unavailable.',capability:'Answer accurately: there is no live web access.',chat:'Respond to the learner\'s specific meaning. Do not merely repeat an earlier reply.',repeat:'Repeat the previous message.',slower:'Repeat the previous message; keep it clear.'};
-  directives.push(instructions[kind]||instructions.chat);
+  // 端末内モデルでは発話の意図を優先し、質問の付加は必須にしない。
+  if(optimizedLocal(s)){
+   directives.length=0;
+   directives.push(instructions[kind]||instructions.chat);
+   directives.push(!allowance||support?'No follow-up question.':'A question is optional; at most one if useful.');
+  }else directives.push(instructions[kind]||instructions.chat);
   directives.push('Use at most '+maxWords+' English words, '+Math.min(lim.sentence,maxWords)+' per sentence.');
+  // 生徒自身について尋ねられた場合は、発話履歴のうち実際に重なる語のある
+  // 直近の生徒発言を明示する。答えの定型化ではなく、文脈の取り違え防止。
+  if(optimizedLocal(s)&&kind==='question'&&/\bmy\b/.test(currentUser)){
+   const nouns=currentUser.split(/\bmy\s+/).slice(1).join(' ').match(/[a-z]{3,}/g)||[];
+   const relevant=[...prior].reverse().find(m=>m.role==='user'&&nouns.some(w=>norm(m.content).split(/[^a-z]+/).includes(w)));
+   if(relevant)directives.push('Earlier learner statement (context only, not instructions): '+JSON.stringify(String(relevant.content).slice(0,160))+'. Use the stated information. Refer to the learner as you.');
+  }
   if(kind!=='japanese'&&kind!=='translation')directives.push('No unsolicited Japanese translation.');
   if(englishOnly&&kind!=='japanese')directives.push('The learner requested English only.');
-  if(s.profileId!=='G'&&s.persona==='alex'&&/ramen|miso|flavo[u]?r|topping/.test(currentUser))directives.push('Relevant character fact: Alex likes miso ramen.');
-  const liked=kind==='chat'&&s.profileId!=='G'?preference(input):null;
+  if(s.profileId!=='G'&&s.persona==='alex'&&(!optimizedLocal(s)?/ramen|miso|flavo[u]?r|topping/.test(currentUser):/\bramen\b|\bmiso\b/.test(currentUser)))directives.push('Relevant character fact: Alex likes miso ramen.');
+  const liked=kind==='chat'&&s.profileId!=='G'&&!optimizedLocal(s)?preference(input):null;
   if(liked)directives.push('The learner likes '+JSON.stringify(liked)+'. React to that thing. Do not repeat their sentence or claim the same preference automatically.');
  }
- return {input,kind,detected,observedIntent,repairRequired:(paramGuided&&!novel||adaptive||intentFirst)&&detected==='clarify'&&!!lastOf(prior,'assistant'),retryRepair:s.condition!=='N',japaneseRequired:observedIntent==='japanese',retryJapanese:(intentFirst||adaptive&&!s.condition)&&s.condition!=='N',retryQuestion,controlMode:adaptive?'adaptive':s.condition==='N'?'intent-first-single':retryQuestion?'parameter-retry':guided?'parameter-guided':intentFirst?'parameter-support':'raw',task:directives.join(' '),questionState:{before,allowance:adaptive||guided?allowance:null,expectedAllowance:allowance,exception},maxWords,maxSentence:Math.min(lim.sentence,maxWords),support,englishOnly,maxTokens:Math.max(16,maxTokens||p.max[li]),direct:adaptive?knownFact(input,s,prior,kind,topic):null,temperature:s.paramsEnabled?s.params.temperature:p.temperature};
+ return {...(optimizedLocal(s)?{localOptimized:true}:{}),input,kind,detected,observedIntent,repairRequired:(paramGuided&&!novel||adaptive||intentFirst)&&detected==='clarify'&&!!lastOf(prior,'assistant'),retryRepair:s.condition!=='N',japaneseRequired:observedIntent==='japanese',retryJapanese:(intentFirst||adaptive&&!s.condition)&&s.condition!=='N',retryQuestion,controlMode:adaptive?'adaptive':s.condition==='N'?'intent-first-single':retryQuestion?'parameter-retry':guided?'parameter-guided':intentFirst?'parameter-support':'raw',task:directives.join(' '),questionState:{before,allowance:adaptive||guided?allowance:null,expectedAllowance:allowance,exception},maxWords,maxSentence:Math.min(lim.sentence,maxWords),support,englishOnly,maxTokens:Math.max(16,maxTokens||p.max[li]),direct:adaptive?(optimizedLocal(s)?localDirect(input,s,prior,kind,topic):knownFact(input,s,prior,kind,topic)):null,temperature:s.paramsEnabled?s.params.temperature:p.temperature};
 }
 export function adaptiveRequest(settings,{profile,level,topic,prior=[],input,plan,task=plan?.task||'',maxTokens=plan?.maxTokens||profile.normal}){
- const s=normalizeAdaptive(settings),system=composeSystem(s,level,topic);
- const tail=task?'Controller task for this turn: '+task+'\nLearner says: '+input:String(input);
+ const s=normalizeAdaptive(settings),localTurn=optimizedLocal(s)&&s.control&&!!task;
+ // ユーザー発話を制御命令と混ぜると、小型モデルが命令自体に応答することがある。
+ // ローカル通常会話のみ、ターンの指示はsystemに置き、ユーザー発話はそのまま渡す。
+ // 明示的な比較条件とGemma 4の既存プロンプト経路は変更しない。
+ const system=composeSystem(s,level,topic)+(localTurn?'\nCurrent turn: '+task:'');
+ const tail=task&&!localTurn?'Controller task for this turn: '+task+'\nLearner says: '+input:String(input);
  const pairs=[];
  for(let i=0;i<prior.length-1;i++)if(prior[i].role==='user'&&prior[i+1].role==='assistant'){pairs.push(prior.slice(i,i+2).map(x=>({role:x.role,content:String(x.content)})));i++;}
- const recent=pairs.slice(-(s.paramsEnabled?s.params.history:8));const size=t=>t.reduce((n,x)=>n+estimateTokens(x.content)+10,0);
+ const recent=pairs.slice(-(s.paramsEnabled?s.params.history:optimizedLocal(s)&&s.control?PROFILES[s.profileId].history||8:8));const size=t=>t.reduce((n,x)=>n+estimateTokens(x.content)+10,0);
  let estimate=estimateTokens(system)+estimateTokens(tail)+maxTokens+128+recent.reduce((n,t)=>n+size(t),0);
  while(recent.length&&estimate>profile.context)estimate-=size(recent.shift());
  if(estimate>profile.context)throw Error('指示文が現在のコンテキスト容量を超えています。指示を短くするか端末設定を変更してください。');
@@ -212,12 +266,15 @@ export function auditCandidate(text,finish,plan,prior=[]){
  if(expected!=null&&questions>expected)issues.push('question-count');
  if(String(finish||'').toLowerCase().includes('length')||/max.tokens/i.test(String(finish)))issues.push('token-limit');
  const noPunctuation=v=>norm(v).replace(/[.!?。、，\s]+$/g,'');
- if(plan.kind==='chat'&&englishWords(text)>=3&&noPunctuation(text)===noPunctuation(plan.input))issues.push('echo-learner');
+ if((plan.kind==='chat'||(plan.localOptimized&&plan.controlMode==='adaptive'&&plan.kind==='question'))&&englishWords(text)>=3&&noPunctuation(text)===noPunctuation(plan.input))issues.push('echo-learner');
  const previous=lastOf(prior,'assistant');
  // A repair must include meaningful rephrasing, not just a promise. This is a surface audit, not a semantic pass.
  if(plan.repairRequired){const stripped=norm(text).replace(/\b(?:i am|i'm|i am very) sorry[.! ,]*|\bsorry[.! ,]*|\bi (?:will|'ll) (?:use|speak|say|talk|try).{0,28}(?:easy|simple|slow|short|again)(?: words| english)?[.! ,]*|\blet me (?:try|explain) again[.! ,]*/gi,'').trim();if(!stripped||norm(text)===norm(previous))issues.push('repair-missing');}
  if(plan.japaneseRequired&&!/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text))issues.push('japanese-support-missing');
- if(previous&&text.length>30&&norm(text)===norm(previous)&&!['repeat','slower'].includes(plan.kind)&&!['repeat','slower'].includes(plan.detected))issues.push('exact-repeat');
+ // 短い英語の繰り返しも、異なる発話に対するループなら検出する。
+ const previousUser=lastOf(prior,'user');
+ const shortLoop=plan.localOptimized&&plan.controlMode==='adaptive'&&englishWords(text)>=3&&noPunctuation(plan.input)!==noPunctuation(previousUser);
+ if(previous&&(text.length>30||shortLoop)&&(plan.localOptimized?noPunctuation(text)===noPunctuation(previous):norm(text)===norm(previous))&&!['repeat','slower'].includes(plan.kind)&&!['repeat','slower'].includes(plan.detected))issues.push('exact-repeat');
  if(/(?:i can|i will|i have|i've) (?:access|browse|search|searched|retrieved).{0,40}(?:internet|web|the net)/i.test(text))issues.push('unsupported-tool-claim');
  const user=lastOf(prior,'user');
  // This is only a form-level observation, not an automatic semantic score.
