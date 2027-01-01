@@ -180,3 +180,14 @@ details>summary>.summary-marker-text{
 .marker-picker{margin-left:auto;display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);white-space:nowrap}
 .marker-picker select{font-size:11px;min-height:30px;padding:3px 6px;max-width:100%;background-color:var(--surface);border-color:var(--control-border)}
 @media(max-width:480px){.marker-picker select{min-height:34px}}
+
+/* 利用枠を1行に集約。狭い画面でも末尾のAPI残量を常に表示し、左側の補助情報は横スクロールで確認できる。 */
+.quota-header{display:flex;flex-wrap:nowrap;gap:6px;align-items:center;min-width:0;padding:5px 8px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.quota-header .quota-context{display:flex;flex:1 1 0%;min-width:0;align-items:center;gap:7px;overflow-x:auto;scrollbar-width:thin}
+.quota-header .quota-caption{display:inline;font-size:10px;flex:none}
+.quota-header .quota-context span{flex:none}
+.quota-header .quota-context span:empty{display:none}
+.quota-header #quotaTokens,.quota-header #quotaRpd{font-size:10px;line-height:1.5;letter-spacing:normal;font-weight:700;white-space:nowrap;color:var(--accent)}
+.quota-header #quotaRpd{flex:none;margin-left:auto;border-left:1px solid var(--accent-border);padding-left:7px}
+.quota-header #quotaTokens{flex:none;min-width:0}
+@media(max-width:480px){.quota-header{gap:5px;padding:4px 5px}.quota-header .quota-context{flex:1 1 0%}.quota-header #quotaRpd{padding-left:5px}}

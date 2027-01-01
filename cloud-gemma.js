@@ -40,7 +40,8 @@ export function cloudEngine(getKey,meter,model,settings={},fetcher=fetch,sleeper
   for(let i=0;i<tries;i++){
    if(stopped||signal?.aborted)throw new DOMException('Stopped','AbortError');
    if(settings.beforeSend)await settings.beforeSend(signal);
-   if(meter?.snapshot().rpmLeft<=0)throw safeError(429,attempts);
+   // 試用版はWorkerが全利用者の回数制限を管理。端末メーターは表示専用。
+   if(route!=='trial'&&meter?.snapshot().rpmLeft<=0)throw safeError(429,attempts);
    const id=globalThis.crypto?.randomUUID?.()||String(Date.now())+'-'+Math.random();
    if(meter)await meter.start(id);
    const start=performance.now();let resp;

@@ -1,7 +1,7 @@
 import {waitAbort,makePacer,recordKey,summarizeComparison,summarizeSequential} from './compare-tools.js?v=0.4.7r16';
 import {SEARCH_SYSTEM,searchWeb,sourcePrompt} from './web-search.js?v=0.4.7r16';
 import {createQuotaMeter,CAPS,QUOTA_KEY} from './quota.js?v=0.4.3r5';
-import {cloudEngine,checkCloudStartup,probeMinimal} from './cloud-gemma.js?v=0.4.7r16';
+import {cloudEngine,checkCloudStartup,probeMinimal} from './cloud-gemma.js?v=0.4.7r18quota';
 import {defaults as legacyDefaults,normalizeSettings as legacyNormalize,systemPrompt as legacySystemPrompt,researchRequest,LEVEL_SETTINGS} from './research-config.js?v=0.4.4r6';
 import {defaultsForModel as researchDefaults,normalizeAdaptive as normalizeSettings,composeSystem as systemPrompt,profileFor,PROFILES,PROMPTS,planTurn,adaptiveRequest,auditCandidate,severeIssues,resolveActiveTopic,specificFallback} from './adaptive-dialogue.js?v=0.4.7r17models';
 import {changeMemoryScope,observeMemory,finishMemory} from './conversation-memory.js?v=0.4.2';
@@ -64,16 +64,30 @@ function updateModelSummary(){
 }
 let quotaStore=null; // 利用者キーごとの実枠を推定できないため、このセッションのみ計測。
 const quotaMeters={gemma:createQuotaMeter(quotaStore,renderQuota),gemma31:createQuotaMeter(quotaStore,renderQuota,()=>Date.now(),QUOTA_KEY+'-31b')};
+// 招待制の全員共通回数とは別に、この端末で確認できた入力トークンのみ推計する。
+// BYOKの利用量とは混在させない。Google全体の利用枠を取得するAPIではない。
+const trialQuotaMeters={gemma:createQuotaMeter(null,renderQuota,()=>Date.now(),QUOTA_KEY+'-trial-26b'),gemma31:createQuotaMeter(null,renderQuota,()=>Date.now(),QUOTA_KEY+'-trial-31b')};
 const fmt=n=>n.toLocaleString('ja-JP');
 function renderQuota(){
  const key=isCloud(current)?current:isCloud(selected())?selected():null;
  $('gemmaQuota').hidden=!(key&&(byokKey||trialMode()));if(!key)return;
- if(trialMode()){ $('quotaCaption').textContent='試用枠・本日の使用回数（全員）';$('quotaTokens').textContent=(trialRemaining===null?'—':180-trialRemaining)+' / 180 回';$('quotaRpm').textContent='API残量 '+(trialRemaining===null?'—':trialRemaining)+' / 180 回';$('quotaRpd').textContent='20回/60秒';$('quotaNote').textContent=trialUpdated?'サーバー集計 '+trialUpdated+' 時点（日本時間・試行数）':'試用枠を確認中…';return;}
- $('quotaCaption').textContent=`${models[key].label} · 入力トークン残り（直近60秒の推計）`;
- const q=quotaMeters[key].snapshot();$('quotaTokens').textContent=`${fmt(q.inputLeft)} / ${fmt(CAPS.input)}`;
- $('quotaRpm').textContent=`${fmt(q.rpmLeft)} / ${CAPS.rpm} 回（分・残り）`;
- $('quotaRpd').textContent=`API残量 ${fmt(q.rpdLeft)} / ${fmt(CAPS.rpd)} 回（日）`;
- $('quotaNote').textContent='このセッションの推計（他アプリ分を除く）。回数は送信試行数。';
+ const trial=trialMode(),q=(trial?trialQuotaMeters:quotaMeters)[key].snapshot();
+ const tokenText=q.unknown?'≤'+fmt(q.inputLeft):fmt(q.inputLeft);
+ $('quotaTokens').textContent='入力トークン残量（推計） '+tokenText+' / '+fmt(CAPS.input);
+ $('quotaTokens').title='このセッションでGoogleから返った入力トークン数を計測。失敗・未応答の入力数や他の利用者・アプリの分は不明。≤は未計測の試行がある場合の上限値。';
+ if(trial){
+  $('quotaCaption').textContent='試用枠（全員）';
+  $('quotaRpm').textContent='本日使用 '+(trialRemaining===null?'—':180-trialRemaining)+' / 180 回';
+  $('quotaNote').textContent='60秒上限 20回 · トークンは端末60秒推計';
+  $('quotaRpd').textContent='API残量 '+(trialRemaining===null?'—':trialRemaining)+' / 180 回';
+  $('quotaRpd').title=trialUpdated?'全利用者のサーバー集計（日本時間 '+trialUpdated+'）':'サーバー集計を確認中';
+ }else{
+  $('quotaCaption').textContent=models[key].label+'（端末推計）';
+  $('quotaRpm').textContent='残り '+fmt(q.rpmLeft)+' / '+CAPS.rpm+' 回（分）';
+  $('quotaNote').textContent='トークンは端末60秒推計';
+  $('quotaRpd').textContent='API残量 '+fmt(q.rpdLeft)+' / '+fmt(CAPS.rpd)+' 回（日）';
+  $('quotaRpd').title='このセッションの推計（Googleの利用枠実値ではない）。日次は米国太平洋時間0時に切替。';
+ }
 }
 
 let activeConfig=null;
@@ -176,7 +190,7 @@ $('credentialMode').onchange=async()=>{byokKey='';trialRemaining=null;trialUpdat
 $('cloudConnect').onclick=()=>loadCloud();
 $('relayFallback').onclick=()=>{$('cloudRoute').value='relay';loadCloud();};
 $('clearKey').onclick=async()=>{byokKey='';$('byokKey').value='';if(isCloud(current))await dispose();controls();setStatus('APIキーを消去しました。');};
-function makeCloud(key){return cloudEngine(()=>byokKey,trialMode()?null:quotaMeters[key],models[key].name,{thinking:()=>trialMode()?'MINIMAL':$('thinking').value,attempts:()=>trialMode()?3:$('attempts').value,route:()=>trialMode()?'trial':$('cloudRoute').value,adultConfirmed:()=>$('teacherAdult').checked,beforeSend:signal=>comparisonRunning&&trialMode()?comparisonPacer(signal):Promise.resolve(),onTrialRemaining:n=>{trialRemaining=n;trialUpdated=new Date().toLocaleTimeString('ja-JP',{timeZone:'Asia/Tokyo',hour12:false});renderQuota();},onTrialAttempt:()=>refreshTrialStatus(),onRetry:(done,total,ms)=>setStatus(`Google APIが混雑（503）。${ms/1000}秒後に再試行（${done+1}/${total}）…`)});}
+function makeCloud(key){return cloudEngine(()=>byokKey,trialMode()?trialQuotaMeters[key]:quotaMeters[key],models[key].name,{thinking:()=>trialMode()?'MINIMAL':$('thinking').value,attempts:()=>trialMode()?3:$('attempts').value,route:()=>trialMode()?'trial':$('cloudRoute').value,adultConfirmed:()=>$('teacherAdult').checked,beforeSend:signal=>comparisonRunning&&trialMode()?comparisonPacer(signal):Promise.resolve(),onTrialRemaining:n=>{trialRemaining=n;trialUpdated=new Date().toLocaleTimeString('ja-JP',{timeZone:'Asia/Tokyo',hour12:false});renderQuota();},onTrialAttempt:()=>refreshTrialStatus(),onRetry:(done,total,ms)=>setStatus(`Google APIが混雑（503）。${ms/1000}秒後に再試行（${done+1}/${total}）…`)});}
 async function loadCloud(){
  const key=selected(),model=models[key];if(!isCloud(key))return;
  if(blockedResearch())return;const apiKey=cloudInput();if(!apiKey)return;
