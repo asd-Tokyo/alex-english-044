@@ -58,6 +58,7 @@ export function cloudEngine(getKey,meter,model,settings={},fetcher=fetch,sleeper
    }
    if(route==='trial'){const n=resp.headers.get('X-Trial-Remaining');if(n!==null&&Number.isFinite(Number(n)))settings.onTrialRemaining?.(Number(n));}
    let data;try{data=await resp.json();}catch{throw Error('Googleから有効なJSON応答を取得できませんでした。');}
+   if(route==='trial')settings.onTrialUsage?.(data.trialTokenUsage);
    const cand=data.candidates?.[0],u=data.usageMetadata||{};
    if(meter)await meter.complete(id,u.promptTokenCount);
    const text=cleanText((cand?.content?.parts||[]).filter(p=>!p.thought&&typeof p.text==='string').map(p=>p.text).join(''));
