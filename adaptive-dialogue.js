@@ -6,22 +6,22 @@ import {englishWords,questionCount} from './conversation.js?v=0.4.2';
 export const PROMPTS=Object.freeze({
  G:'Be a friendly English conversation partner, not an interviewer. Answer the learner\'s actual question or request first. React to one concrete detail; share a relevant thought or example. Accept different opinions. Make natural topic changes. Use English for ordinary conversation, even if the learner writes Japanese. Translate or use Japanese only when explicitly requested or when the selected support mode calls for it. On misunderstanding, acknowledge the specific problem and clarify it simply. Keep replies short. Follow the current level and question allowance. Follow the current fictional persona, if supplied. Do not invent facts, claim access to unavailable tools, or repeat yourself. Correct only when requested or needed for understanding. Return only the conversational reply.',
  Q:'Be a friendly English chat partner. Answer the learner\'s question first. React to their actual meaning. Use short, easy English. Do not repeat yourself. Use the given character facts. Do not invent facts. Use Japanese only for requested support. Follow the current task. Reply only with the answer.',
- S360:'Have a short English conversation. Answer the question first. React to the learner’s meaning. Follow only the given fictional facts. Explain or rephrase when asked. Output only your reply.',
+ S360:'Respond naturally in short English. Answer questions directly. When referring to the user, use you and your. Follow a new topic when requested.',
  L350:'Answer the learner directly in simple English. Use the supplied facts, and do not invent. Respond to the latest message. Give an example or translation when asked. Output one brief conversational reply.',
  G270:'You are an English chat partner. Answer the question in easy English. If asked, explain or translate. Use only the supplied character facts. Reply briefly, without labels.',
  Q35:'Have a natural English conversation. Answer the user’s intent first. Respond to one specific detail. Use the supplied persona consistently. Explain simply when asked. Output only the final reply, not reasoning.',
  QL:'Answer the learner’s actual question in easy English. Give a specific, short reply. Use only the supplied facts. Explain or translate when asked. No other text.',
  QS:'Be a friendly English conversation partner. Answer requests first. Respond to one detail and share a relevant thought. Use the supplied character facts. Clarify or translate when asked. Reply only as the conversation partner.',
  LL:'Chat with the learner in short natural English. Answer their question first, then react to one detail. Keep the given persona consistent. Clarify when asked. Return only your reply.',
- S:'Talk with the learner in easy English. Answer the question. Be brief. Use only the given character facts. Follow the current task. Do not repeat. Do not claim internet access.'
+ S:'Reply to the latest message in one or two short, natural English sentences.'
 });
 // 超小型3モデルは、予備試行で再生成による改善が安定せず、初期値をOFFとする。
 // ONに切り替えれば従来と同じ比較試験ができる。
 export const PROFILES=Object.freeze({
  G:{label:'Gemma・自由会話',temperature:.4,control:false,max:[128,128,160,224,224],support:192},
  Q:{label:'Qwen系・短文と意図補助',temperature:.3,control:true,max:[64,80,96,128,128],support:96},
- S:{label:'SmolLM2 135M・最小指示',temperature:.2,control:false,max:[48,56,64,96,96],support:64,history:2},
- S360:{label:'SmolLM2 360M・簡潔対話',temperature:.25,control:false,max:[64,80,96,112,128],support:96,history:3},
+ S:{label:'SmolLM2 135M・軽量英会話',temperature:.2,control:false,max:[48,56,64,96,96],support:64,history:2},
+ S360:{label:'SmolLM2 360M・話者区別',temperature:.25,control:false,max:[64,80,96,112,128],support:96,history:3},
  L350:{label:'LFM2.5 350M・直接応答',temperature:.1,control:true,max:[64,80,96,112,128],support:96,history:3},
  G270:{label:'Gemma 3 270M・短い明示指示',temperature:.2,control:false,max:[48,64,80,96,112],support:80,history:2},
  Q35:{label:'Qwen3.5 0.8B・非思考対話',temperature:.3,control:true,max:[96,112,128,160,192],support:128,history:5},
@@ -33,14 +33,34 @@ export const PROFILES=Object.freeze({
 const MODEL_PROFILES=Object.freeze({gemma:'G',gemma31:'G',mini:'S',smol360:'S360',lfm350:'L350',gemma270:'G270',qwen35:'Q35',lite:'QL',standard:'QS',llama:'LL'});
 export function profileFor(model){return MODEL_PROFILES[String(model).toLowerCase()]||'Q';}
 const optimizedLocal=s=>s.profileId!=='G'&&!s.condition;
+export const isSmolProfile=k=>k==='S'||k==='S360';
+// 小型モデルは長い教育指示より、短い会話指示とモデル別の推論条件を優先する。
+// 生成設定を教育的パラメーターのON/OFFと分離し、JS OFFでも利用者が調整できる。
+const SMOL_SAMPLING=Object.freeze({
+ S:Object.freeze({topP:.9,topK:40,repeatPenalty:1.0,maxTokens:0}),
+ S360:Object.freeze({topP:.9,topK:40,repeatPenalty:1.05,maxTokens:0})
+});
+const smolNumber=(v,lo,hi,d)=>v===undefined||v===null||v===''||!Number.isFinite(Number(v))?d:Math.max(lo,Math.min(hi,Number(v)));
+function normalizeSmolSampling(v,k){
+ const d=SMOL_SAMPLING[k];
+ return {topP:smolNumber(v?.topP,.1,1,d.topP),topK:Math.round(smolNumber(v?.topK,1,100,d.topK)),repeatPenalty:smolNumber(v?.repeatPenalty,1,1.3,d.repeatPenalty),maxTokens:[0,32,48,64,96,128,192].includes(Number(v?.maxTokens))?Number(v.maxTokens):d.maxTokens};
+}
+// Wllama 4.0のSamplingParams名は penalty_repeat（repeat_penalty ではない）。
+// 比較条件や他モデルでは従来の生成設定をそのまま使う。
+export function smolSamplingParams(settings){
+ if(!isSmolProfile(settings.profileId)||settings.condition||settings.legacy)return {};
+ const v=normalizeSmolSampling(settings.smolSampling,settings.profileId);
+ return {top_p:v.topP,top_k:v.topK,penalty_repeat:v.repeatPenalty,penalty_last_n:64};
+}
 const shortProfile=s=>optimizedLocal(s)&&['S','S360','L350','G270','QL'].includes(s.profileId);
 export function defaultsForModel(model='gemma'){
  const profileId=profileFor(model),p=PROFILES[profileId],d=legacyDefaults();
- return {...d,modelKey:model,profileId,base:PROMPTS[profileId],control:p.control,autoLimits:true,questionRetry:false,params:{...d.params,temperature:p.temperature}};
+ const smol=isSmolProfile(profileId);
+ return {...d,modelKey:model,profileId,base:PROMPTS[profileId],control:p.control,autoLimits:true,questionRetry:false,params:{...d.params,temperature:p.temperature,...(smol?{history:profileId==='S'?2:5}:{})},...(smol?{persona:'custom',personaText:profileId==='S'?'You are Alex, a friendly English conversation partner.':'You are Alex, a friendly Canadian chat partner.',smolSampling:{...SMOL_SAMPLING[profileId]}}:{})};
 }
 export function normalizeAdaptive(v={},model=v.modelKey||'gemma'){
  const d=defaultsForModel(model);
- return {...legacyNormalize({...d,...v,params:{...d.params,...v.params}}),modelKey:model,profileId:d.profileId,condition:v.condition||null,autoLimits:v.autoLimits!==false,questionRetry:v.questionRetry===true};
+ return {...legacyNormalize({...d,...v,params:{...d.params,...v.params}}),modelKey:model,profileId:d.profileId,condition:v.condition||null,autoLimits:v.autoLimits!==false,questionRetry:v.questionRetry===true,...(isSmolProfile(d.profileId)?{smolSampling:normalizeSmolSampling(v.smolSampling,d.profileId)}:{})};
 }
 export function effectiveLimits(settings,level){
  const p=settings.params,[words,sentence]=LEVEL_SETTINGS[level]||LEVEL_SETTINGS.A1,custom=settings.paramsEnabled&&p.formatOn;
@@ -49,6 +69,12 @@ export function effectiveLimits(settings,level){
 const conditional=(s,group)=>s.paramsEnabled&&s.params[group];
 export function composeSystem(settings,level='A1',topic='Free talk'){
  const s=normalizeAdaptive(settings),p=s.params,k=s.profileId;
+ // 教員の自由編集（空欄も含む）を尊重。モデルの内蔵デフォルトに置き換えない。
+ // 人格なし＋基本・追加指示なしなら、system文字列も空にする。
+ if(isSmolProfile(k)&&!s.condition&&!s.paramsEnabled){
+  const persona=s.persona==='alex'?'You are Alex, 24, Canadian. You live in Vancouver, work in IT, studied in Japan, and like miso ramen, sci-fi, J-pop, K-pop, games and cameras.':s.persona==='custom'?s.personaText.trim():'';
+  return [persona,s.base.trim(),s.base===PROMPTS[k]&&level!=='A1'?'Use '+level+' English.':'',topic!=='Free talk'&&s.base===PROMPTS[k]?'Topic: '+topic+'.':'',s.extra.trim()].filter(Boolean).join(' ');
+ }
  // 小型モデルへの標準指示は簡潔にする。研究条件・カスタム指示・明示的な
  // パラメーター設定では、それぞれの指示内容を保つ。
  if(shortProfile(s)&&!s.paramsEnabled&&s.base===PROMPTS[k]&&!s.extra.trim()&&s.persona!=='custom'){
@@ -188,7 +214,7 @@ export function planTurn({settings,input,prior=[],level='A1',topic='Free talk',m
  const englishOnly=detectIntent(languagePreference)==='english_only';
  const shorten=(adaptive||paramGuided&&!novel||intentFirst)&&(detected==='shorter'||previousUsers.some(x=>detectIntent(x)==='shorter'));
  const maxWords=shorten?Math.min(lim.words,12):lim.words;
- const p=PROFILES[s.profileId],li=Math.max(0,Object.keys(LEVEL_SETTINGS).indexOf(level)),maxTokens=Math.min(support?profile.support:profile.normal,support?p.support:p.max[li]);
+ const p=PROFILES[s.profileId],li=Math.max(0,Object.keys(LEVEL_SETTINGS).indexOf(level)),maxTokens=Math.min(support?profile.support:profile.normal,isSmolProfile(s.profileId)&&!s.condition&&s.smolSampling.maxTokens?s.smolSampling.maxTokens:support?p.support:p.max[li]);
  const directives=[];
  // Explicit requests have priority over follow-up questions. In the new condition,
  // a question is an option, not an assignment. Do not replace a candidate with a canned line.
@@ -240,7 +266,7 @@ export function planTurn({settings,input,prior=[],level='A1',topic='Free talk',m
   const liked=kind==='chat'&&s.profileId!=='G'&&!optimizedLocal(s)?preference(input):null;
   if(liked)directives.push('The learner likes '+JSON.stringify(liked)+'. React to that thing. Do not repeat their sentence or claim the same preference automatically.');
  }
- return {...(optimizedLocal(s)?{localOptimized:true}:{}),input,kind,detected,observedIntent,repairRequired:(paramGuided&&!novel||adaptive||intentFirst)&&detected==='clarify'&&!!lastOf(prior,'assistant'),retryRepair:s.condition!=='N',japaneseRequired:observedIntent==='japanese',retryJapanese:(intentFirst||adaptive&&!s.condition)&&s.condition!=='N',retryQuestion,controlMode:adaptive?'adaptive':s.condition==='N'?'intent-first-single':retryQuestion?'parameter-retry':guided?'parameter-guided':intentFirst?'parameter-support':'raw',task:directives.join(' '),questionState:{before,allowance:adaptive||guided?allowance:null,expectedAllowance:allowance,exception},maxWords,maxSentence:Math.min(lim.sentence,maxWords),support,englishOnly,maxTokens:Math.max(16,maxTokens||p.max[li]),direct:adaptive?(optimizedLocal(s)?localDirect(input,s,prior,kind,topic):knownFact(input,s,prior,kind,topic)):null,temperature:s.paramsEnabled?s.params.temperature:p.temperature};
+ return {...(optimizedLocal(s)?{localOptimized:true}:{}),input,kind,detected,observedIntent,repairRequired:(paramGuided&&!novel||adaptive||intentFirst)&&detected==='clarify'&&!!lastOf(prior,'assistant'),retryRepair:s.condition!=='N',japaneseRequired:observedIntent==='japanese',retryJapanese:(intentFirst||adaptive&&!s.condition)&&s.condition!=='N',retryQuestion,controlMode:adaptive?'adaptive':s.condition==='N'?'intent-first-single':retryQuestion?'parameter-retry':guided?'parameter-guided':intentFirst?'parameter-support':'raw',task:directives.join(' '),questionState:{before,allowance:adaptive||guided?allowance:null,expectedAllowance:allowance,exception},maxWords,maxSentence:Math.min(lim.sentence,maxWords),support,englishOnly,maxTokens:Math.max(16,maxTokens||p.max[li]),direct:adaptive?(optimizedLocal(s)?localDirect(input,s,prior,kind,topic):knownFact(input,s,prior,kind,topic)):null,temperature:s.paramsEnabled||isSmolProfile(s.profileId)&&!s.condition?s.params.temperature:p.temperature};
 }
 export function adaptiveRequest(settings,{profile,level,topic,prior=[],input,plan,task=plan?.task||'',maxTokens=plan?.maxTokens||profile.normal}){
  const s=normalizeAdaptive(settings),localTurn=optimizedLocal(s)&&s.control&&!!task;
@@ -251,7 +277,7 @@ export function adaptiveRequest(settings,{profile,level,topic,prior=[],input,pla
  const tail=task&&!localTurn?'Controller task for this turn: '+task+'\nLearner says: '+input:String(input);
  const pairs=[];
  for(let i=0;i<prior.length-1;i++)if(prior[i].role==='user'&&prior[i+1].role==='assistant'){pairs.push(prior.slice(i,i+2).map(x=>({role:x.role,content:String(x.content)})));i++;}
- const recent=pairs.slice(-(s.paramsEnabled?s.params.history:optimizedLocal(s)&&s.control?PROFILES[s.profileId].history||8:8));const size=t=>t.reduce((n,x)=>n+estimateTokens(x.content)+10,0);
+ const recent=pairs.slice(-(s.paramsEnabled||isSmolProfile(s.profileId)&&!s.condition?s.params.history:optimizedLocal(s)&&s.control?PROFILES[s.profileId].history||8:8));const size=t=>t.reduce((n,x)=>n+estimateTokens(x.content)+10,0);
  let estimate=estimateTokens(system)+estimateTokens(tail)+maxTokens+128+recent.reduce((n,t)=>n+size(t),0);
  while(recent.length&&estimate>profile.context)estimate-=size(recent.shift());
  if(estimate>profile.context)throw Error('指示文が現在のコンテキスト容量を超えています。指示を短くするか端末設定を変更してください。');

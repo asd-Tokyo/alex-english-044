@@ -3,7 +3,7 @@ import {SEARCH_SYSTEM,searchWeb,sourcePrompt} from './web-search.js?v=0.4.7r16';
 import {createQuotaMeter,CAPS,QUOTA_KEY} from './quota.js?v=0.4.3r5';
 import {cloudEngine,checkCloudStartup,probeMinimal} from './cloud-gemma.js?v=0.4.7r20sharedquota';
 import {defaults as legacyDefaults,normalizeSettings as legacyNormalize,systemPrompt as legacySystemPrompt,researchRequest,LEVEL_SETTINGS} from './research-config.js?v=0.4.4r6';
-import {defaultsForModel as researchDefaults,normalizeAdaptive as normalizeSettings,composeSystem as systemPrompt,profileFor,PROFILES,PROMPTS,planTurn,adaptiveRequest,auditCandidate,severeIssues,resolveActiveTopic,specificFallback} from './adaptive-dialogue.js?v=0.4.7r17models';
+import {defaultsForModel as researchDefaults,normalizeAdaptive as normalizeSettings,composeSystem as systemPrompt,profileFor,PROFILES,PROMPTS,planTurn,adaptiveRequest,auditCandidate,severeIssues,resolveActiveTopic,specificFallback,isSmolProfile,smolSamplingParams} from './adaptive-dialogue.js?v=0.4.7r21smol';
 import {changeMemoryScope,observeMemory,finishMemory} from './conversation-memory.js?v=0.4.2';
 import {selectedTheme} from './topic-continuity.js?v=0.4.2';
 import {questionStreak,questionCount,englishWords} from './conversation.js?v=0.4.2';
@@ -124,7 +124,7 @@ const paramIds={formatOn:'rpFormatOn',styleOn:'rpStyleOn',supportOn:'rpSupportOn
 const checkKeys=new Set(['formatOn','styleOn','supportOn','topicOn']);
 // Each model has its own editable settings, including intentionally empty prompts.
 const modelResearch=new Map([[research.modelKey,research]]);
-function researchDraft(){const params={};for(const [k,id] of Object.entries(paramIds))params[k]=checkKeys.has(k)?$(id).checked:$(id).value;return normalizeSettings({active:true,control:$('researchControl').value==='on',persona:$('researchPersona').value,personaText:$('researchPersonaText').value,base:$('researchBase').value,extra:$('researchExtra').value,paramsEnabled:$('researchUseParams').checked,autoLimits:$('researchAutoLimits').checked,questionRetry:$('researchQuestionRetry').checked,params,revision:research.revision,modelKey:research.modelKey});}
+function researchDraft(){const params={};for(const [k,id] of Object.entries(paramIds))params[k]=checkKeys.has(k)?$(id).checked:$(id).value;return normalizeSettings({active:true,control:$('researchControl').value==='on',persona:$('researchPersona').value,personaText:$('researchPersonaText').value,base:$('researchBase').value,extra:$('researchExtra').value,paramsEnabled:$('researchUseParams').checked,autoLimits:$('researchAutoLimits').checked,questionRetry:$('researchQuestionRetry').checked,params,revision:research.revision,modelKey:research.modelKey,...(isSmolProfile(research.profileId)?{smolSampling:{topP:$('smolTopP').value,topK:$('smolTopK').value,repeatPenalty:$('smolRepeat').value,maxTokens:$('smolMaxTokens').value}}:{})});}
 function researchPreview(){const v=researchDraft();$('researchPrompt').value=systemPrompt(v,$('level').value,$('topic').value);$('researchPromptBox').hidden=false;}
 function updateResearchUI(){
  $('personaField').hidden=$('researchPersona').value!=='custom';
@@ -136,8 +136,11 @@ function updateResearchUI(){
 function showResearch(){const v=research;$('promptProfileBadge').textContent=(ready?'適用プロファイル：':'起動予定プロファイル：')+PROFILES[v.profileId].label+' / '+models[v.modelKey].label+(v.base===PROMPTS[v.profileId]?'（標準指示）':'（編集済み指示）');const free=$('ragMode').value==='free';$('experimentBadge').hidden=!v.active||!free;$('experimentBadge').textContent=v.control?'研究 JS ON':'研究 JS OFF';
  $('researchStatus').textContent=!free?'資料モード：独立した制御':`適用済み #${v.revision} / JS ${v.control?'ON':'OFF'} / 人格 ${{alex:'標準Alex',none:'なし',custom:'自由設定'}[v.persona]} / パラメーター ${v.paramsEnabled?'ON':'OFF'}。次の応答に自動反映。`+(v.control?'（モデル別支援制御）':v.paramsEnabled?(v.questionRetry?'（質問違反の再生成ON）':'（パラメーター指示）'):'（生応答・候補書換なし）');
 }
-function setResearchFields(v){$('researchControl').value=v.control?'on':'off';$('researchPersona').value=v.persona;$('researchPersonaText').value=v.personaText;$('researchBase').value=v.base;$('researchExtra').value=v.extra;$('researchUseParams').checked=v.paramsEnabled;$('researchAutoLimits').checked=v.autoLimits!==false;$('researchQuestionRetry').checked=v.questionRetry===true;for(const [k,id] of Object.entries(paramIds)){if(checkKeys.has(k))$(id).checked=v.params[k];else $(id).value=String(v.params[k]);}updateResearchUI();}
-const researchFieldIds=['researchControl','researchPersona','researchPersonaText','researchBase','researchExtra','researchUseParams','researchAutoLimits','researchQuestionRetry','researchReset',...Object.values(paramIds)];
+function setResearchFields(v){$('researchControl').value=v.control?'on':'off';$('researchPersona').value=v.persona;$('researchPersonaText').value=v.personaText;$('researchBase').value=v.base;$('researchExtra').value=v.extra;$('researchUseParams').checked=v.paramsEnabled;$('researchAutoLimits').checked=v.autoLimits!==false;$('researchQuestionRetry').checked=v.questionRetry===true;for(const [k,id] of Object.entries(paramIds)){if(checkKeys.has(k))$(id).checked=v.params[k];else $(id).value=String(v.params[k]);}
+ $('smolSampling').hidden=!isSmolProfile(v.profileId);
+ if(v.smolSampling){$('smolTopP').value=String(v.smolSampling.topP);$('smolTopK').value=String(v.smolSampling.topK);$('smolRepeat').value=String(v.smolSampling.repeatPenalty);$('smolMaxTokens').value=String(v.smolSampling.maxTokens);}
+ updateResearchUI();}
+const researchFieldIds=['researchControl','researchPersona','researchPersonaText','researchBase','researchExtra','researchUseParams','researchAutoLimits','researchQuestionRetry','researchReset','smolTopP','smolTopK','smolRepeat','smolMaxTokens',...Object.values(paramIds)];
 const blockedResearch=()=>busy||preparing||!!recognition||tts||live;
 const personaKey=v=>v.persona==='custom'?'custom:'+v.personaText.trim():v.persona;
 let contextPersona=personaKey(research);
@@ -465,7 +468,7 @@ async function runAdaptive(input,state,mode,level,topic,prior,signal,calls,setti
   const q=adaptiveRequest(settings,{profile,level,topic,prior,input,plan,task});
   actualPrompt=q.options.messages[0].content;
   const params={max_tokens:q.maxTokens,temperature:forceRetry?Math.min(.2,q.temperature):q.temperature,top_p:.9,cache_prompt:true,stream:false,
-    ...(current==='qwen35'?{chat_template_kwargs:{enable_thinking:false}}:current==='lfm350'?{top_k:50,repeat_penalty:1.05}:{})};
+    ...(current==='qwen35'?{chat_template_kwargs:{enable_thinking:false}}:current==='lfm350'?{top_k:50,repeat_penalty:1.05}:{}),...smolSamplingParams(settings)};
   const t=performance.now(),call=recordCall(calls,q.options,params);
   let res;try{res=await engine.createChatCompletion({...q.options,...params,abortSignal:signal});}catch(e){call.status='error';call.error=String(e.message||e);throw e;}
   if(signal?.aborted){call.status='aborted';throw new DOMException('Stopped','AbortError');}
@@ -498,7 +501,7 @@ async function runAdaptive(input,state,mode,level,topic,prior,signal,calls,setti
  if(signal?.aborted)throw new DOMException('Stopped','AbortError');
  const actualHistory=inference.filter(x=>Number.isInteger(x.included)).at(-1);
  return {text:answer,state:{...state,selected:selectedTopic,topic,last:answer,turn:(state.turn||0)+1},tokens:tokenKnown?tokenSum:null,trace:{
-  researchMode:plan.controlMode,researchRevision:settings.revision,promptProfile:settings.profileId+(isCloud(current)?'-v5':'-v6'),intent:plan.kind,
+  researchMode:plan.controlMode,researchRevision:settings.revision,promptProfile:settings.profileId+(isCloud(current)?'-v5':isSmolProfile(settings.profileId)?'-v7':'-v6'),intent:plan.kind,
   detectedIntent:plan.detected,observedIntent:plan.observedIntent,intentSource:settings.control?'js-rule':plan.detected!=='raw'?'parameter-guidance':'raw',frame:'研究: '+plan.controlMode,topic,theme:{label:plan.controlMode,turns:0,reason:'model-profile'},level,
   limit:plan.maxWords+'語 / '+plan.maxSentence+'語/文',calls:calls.length,attempts,fallback,slotSource:source,question:'',questionType:'none',branch:'',
   prompt:calls.length?actualPrompt:'LLM呼び出しなし／'+source,task:plan.task,memory:{retained:actualHistory?.stored??Math.floor(prior.length/2),known:[],included:actualHistory?.included??0},
@@ -940,7 +943,7 @@ $('cancelModelDownload').onclick=cancelModelDownload;$('cached').onclick=()=>loa
 $('refreshStoredModels').onclick=async()=>{if(busy)return;busy=true;controls();try{await refreshStoredFiles();$('storedModelsStatus').textContent='保存状況を確認しました。';}catch(e){$('storedModelsStatus').textContent=e.message;}finally{busy=false;controls();}};
 $('storedModels').addEventListener('toggle',()=>{if($('storedModels').open&&!busy)$('refreshStoredModels').click();});
 $('remove').onclick=async()=>{if(busy)return;try{const files=await cachedFiles(),f=files.find(x=>x.url===selectedModel().url);if(f)await deleteStoredFile(f);else setStatus('このモデルの保存データはありません。');}catch(e){setStatus(e.message,true);}};
-$('unload').onclick=async()=>{busy=true;controls();try{await dispose();setStatus('AIを停止しました。保存済みモデルは削除していません。');}catch(e){setStatus(e.message,true);}finally{busy=false;controls();}};
+$('unload').onclick=async()=>{busy=true;controls();try{await dispose();syncResearchModel(selected());setStatus('AIを停止しました。保存済みモデルは削除していません。');}catch(e){setStatus(e.message,true);}finally{busy=false;controls();}};
 // 送信できない場合も理由を表示し、入力文は消さない。
 function guideConversation(){
  let message='';
