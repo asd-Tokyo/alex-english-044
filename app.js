@@ -28,6 +28,19 @@ const models={
 for(const m of Object.values(models))if(!m.cloud)m.url=`https://huggingface.co/bartowski/${m.repo}/resolve/main/${m.name}`;
 const $=id=>document.getElementById(id), selected=()=>document.querySelector('input[name=model]:checked').value;
 let lib, manager, engine, ready=false, busy=false, current='', history=[], controller, lastAnswer='', recognition=null, preparing=false, tts=false, live=false, liveTimer=null, speechEpoch=0, micEpoch=0, micTimer=null, utterance=null, stopMicNow=null;
+// モデル取得の中止は会話の停止と区別し、対応するAbortControllerだけを操作する。
+let localDownload=null;
+function updateDownloadControls(){
+ const task=localDownload,active=!!task&&task.phase==='download';
+ const button=$('cancelModelDownload'),row=$('modelDownloadControls');
+ row.hidden=!active;button.hidden=!active;button.disabled=!active||task.controller.signal.aborted;
+ button.textContent=active&&task.controller.signal.aborted?'キャンセル中…':'■ ダウンロードをキャンセル';
+}
+function cancelModelDownload(){
+ const task=localDownload;if(!task||task.phase!=='download'||task.controller.signal.aborted)return;
+ task.controller.abort();$('progress').hidden=true;
+ setStatus('ダウンロードをキャンセルしています…');updateDownloadControls();
+}
 const setStatus=(t,error=false)=>{$('status').textContent=t;$('status').classList.toggle('error',error);if(error&&!ready)$('modelSelectionToggle').open=true;updateModelSummary();};
 const selectedModel=()=>models[selected()];
 const isCloud=key=>!!models[key]?.cloud;
@@ -220,6 +233,7 @@ $('copyChat').onclick=copyChat;$('closeCopy').onclick=clearCopy;
 const voiceMode=()=>$('chatMode').value==='voice';
 function updateRate(){const v=Number($('rate').value);$('rateValue').textContent=v.toFixed(2)+'×';$('rate').setAttribute('aria-valuetext',v.toFixed(2)+'倍');}
 function controls(){
+ updateDownloadControls();
  const audio=voiceMode();
  $('voicePanel').hidden=!audio;$('voiceSettings').hidden=!audio;$('rateControl').hidden=!audio;$('mic').hidden=!audio;
  $('chat').classList.toggle('text-mode',!audio);
@@ -254,22 +268,37 @@ async function load(kind){if(busy)return;const key=selected(),m=models[key];if(m
  if(key==='llama'&&!$('acceptLlama').checked){setStatus('Llamaの利用条件への同意が必要です。',true);return;}
  if(kind==='local'&&(!file||!file.name.toLowerCase().endsWith('.gguf'))){setStatus(`選択中の${m.label}には対応するGGUFファイルを指定してください。`,true);return;}
  if((kind==='download'||kind==='cacheDownload')&&!confirm(`${m.label} の未保存モデルは約${m.size}MB通信します。学校の一斉ダウンロードは避けてください。開始しますか？`))return;
- busy=true;controller=new AbortController();const signal=controller.signal;controls();setStatus('推論エンジンを準備中…');
- let next;try{await setup();let source;
+ busy=true;controller=new AbortController();const signal=controller.signal;
+ const downloading=kind==='download'||kind==='cacheDownload';
+ // ダウンロードの段階でだけキャンセルを表示。取得済みファイルの起動処理とは分ける。
+ localDownload=downloading?{controller,phase:'download'}:null;
+ $('progress').hidden=true;controls();setStatus('推論エンジンを準備中…');
+ const abortIfStopped=()=>{if(signal.aborted)throw new DOMException('Stopped','AbortError');};
+ const guardedProgress=info=>{if(!signal.aborted)progress(info);};
+ let next;try{await setup();abortIfStopped();let source;
  if(kind==='local'){source=[file];}
  else if(kind==='download'){
   // OPFSが失敗する環境でも開始できるよう、直接取得で一時Fileを作成する。
   const resp=await fetch(m.url,{credentials:'omit',signal});if(!resp.ok)throw Error('モデル取得 HTTP '+resp.status);
+  if(!resp.body)throw Error('モデルの取得データがありません。');
   const reader=resp.body.getReader(),chunks=[];let loaded=0;const total=Number(resp.headers.get('Content-Length'))||0;
-  for(;;){const {done,value}=await reader.read();if(done)break;chunks.push(value);loaded+=value.byteLength;progress({loaded,total});}
-  source=[new File(chunks,m.name,{type:'application/octet-stream'})];
- }else{const list=await lookup();source=list.find(x=>x.url===m.url);if(!source&&kind==='cached')throw Error('保存済みモデルがありません。「取得して開始」または手元のGGUFを選択してください。');if(!source)source=await manager.downloadModel(m.url,{progressCallback:progress});}
- if(signal.aborted)throw new DOMException('Stopped','AbortError');await dispose();setStatus('モデルをメモリへ読み込み中…');
+  try{
+   for(;;){abortIfStopped();const {done,value}=await reader.read();abortIfStopped();if(done)break;chunks.push(value);loaded+=value.byteLength;guardedProgress({loaded,total});}
+   source=[new File(chunks,m.name,{type:'application/octet-stream'})];
+  }finally{
+   // Fetch自体はsignalで止まる。中止時のReaderも解放し、未完成Fileを起動しない。
+   if(signal.aborted)try{await reader.cancel();}catch{}
+   reader.releaseLock();
+  }
+ }else{const list=await lookup();abortIfStopped();source=list.find(x=>x.url===m.url);if(!source&&kind==='cached')throw Error('保存済みモデルがありません。「取得して開始」または手元のGGUFを選択してください。');if(!source)source=await manager.downloadModel(m.url,{progressCallback:guardedProgress,signal});}
+ abortIfStopped();if(localDownload){localDownload.phase='loading';$('progress').hidden=true;updateDownloadControls();}
+ await dispose();abortIfStopped();setStatus('モデルをメモリへ読み込み中…');
  next=new lib.Wllama({default:CDN+'wasm/wllama.wasm'},{modelManager:manager,allowOffline:true});
  const gpu=$('backend').value==='gpu';if(gpu&&!navigator.gpu)throw Error('WebGPU非対応です。CPUを選択してください。');
  const profile=requestedProfile(),threads=threadCount(profile,$('threads').value,device());
  await next.loadModel(source,loadConfig(profile,threads,gpu));if(signal.aborted)throw new DOMException('Stopped','AbortError');engine=next;next=null;ready=true;current=key;syncResearchModel(key,true);activeConfig={profile,threads:engine.getNumThreads(),requestedThreads:$('threads').value,backend:$('backend').value};$('benchResult').textContent='このモデル・設定で測定できます。';setStatus(`${m.label} 起動完了 / ${gpu?'WebGPU（指定）':'CPU指定'} / ${engine.getNumThreads()}スレッド`);$('cloudBackup').hidden=true;$('cloudConversationError').hidden=true;try{await lookup();}catch(e){console.warn(e);}
- }catch(e){console.error(e);if(next)try{await next.exit();}catch{}setStatus(signal.aborted?'起動を停止しました。':'起動エラー：'+(e.message||e),!signal.aborted);}finally{controller=null;busy=false;$('progress').hidden=true;controls();}}
+ }catch(e){if(!signal.aborted)console.error(e);if(next)try{await next.exit();}catch{}const cancelledDownload=signal.aborted&&localDownload?.phase==='download';setStatus(cancelledDownload?'ダウンロードをキャンセルしました。別のモデルを選べます。':signal.aborted?'起動を停止しました。':'起動エラー：'+(e.message||e),!signal.aborted);
+ }finally{localDownload=null;controller=null;busy=false;$('progress').hidden=true;controls();}}
 function bubble(role,text,refs=[]){const timestamp=localTimestamp(new Date());transcriptEntries.push({role,text,refs,timestamp});updateCopy();const box=document.createElement('article');box.className='bubble '+role;const who=document.createElement('div');who.className='who';who.textContent=role==='user'?'You':'Alex';const clock=document.createElement('time');clock.className='chat-timestamp';clock.dateTime=timestamp.iso;clock.textContent=timestamp.time;clock.title=timestamp.full;clock.setAttribute('aria-label',timestamp.full);who.append(' ',clock);const content=document.createElement('div');content.className='content';content.textContent=text;box.append(who,content);if(role==='assistant'){const b=document.createElement('button');b.type='button';b.textContent='▶ もう一度';b.onclick=()=>{if(!voiceMode()||busy||recognition||preparing)return;clearLiveTimer();speak(text);};box.append(b);if(refs.some(r=>r.kind==='web')){const d=document.createElement('details');d.className='answer-sources';d.open=true;const summary=document.createElement('summary');summary.textContent='検索で取得した参照元';d.append(summary);for(const r of refs){const row=document.createElement('div'),a=document.createElement('a');a.href=r.url;a.textContent='['+r.label+'] '+r.title;a.target='_blank';a.rel='noopener noreferrer';row.append(a);if(r.license){const c=document.createElement('a');c.href='https://creativecommons.org/licenses/by-sa/4.0/';c.target='_blank';c.rel='noopener noreferrer';c.textContent=' ／ Wikipedia contributors ／ '+r.license;row.append(c);}d.append(row);}box.append(d);}else sourceManager.appendRefs(box,refs);}$('chat').querySelector('.empty')?.remove();$('chat').append(box);$('chat').scrollTop=$('chat').scrollHeight;return box;}
 function chatOptions(key,instruction,prior,text){
  // All four selected Instruct GGUFs use their embedded chat templates (jinja:true).
@@ -805,7 +834,7 @@ $('checkSpeech').onclick=async()=>{const state=usesWhisper()?(asrReady?'準備�
 $('installSpeech').onclick=async()=>{if(usesWhisper()){await prepareASR();return;}if(!SR||typeof SR.install!=='function'){voiceStatus('このブラウザは端末内音声認識パックの導入に非対応です。');return;}preparing=true;controls();try{const lang=$('lang').value;const state=await localState(lang);if(state==='available'){voiceStatus('端末内音声認識はすでに利用可能です。');return;}voiceStatus('端末内音声認識パックを準備中…（追加通信が発生する場合があります）');const ok=await SR.install({langs:[lang]});voiceStatus(ok?'音声認識パック準備完了':'準備に失敗しました。');}catch(e){voiceStatus(e.message);}finally{preparing=false;controls();}};
 $('clearVoiceLog').onclick=()=>{$('voiceLog').textContent='';};
 $('live').onclick=()=>{if(!voiceMode())return;if(live){pauseLive();cancelMic();stopTTS();controller?.abort();voiceStatus('連続音声会話を終了しました。');return;}if(!ready||busy||recognition||preparing)return;live=true;controls();mic();};
-$('cached').onclick=()=>load('cached');$('download').onclick=()=>load('download');$('cacheDownload').onclick=()=>load('cacheDownload');$('local').onclick=()=>load('local');$('check').onclick=async()=>{busy=true;controls();try{await lookup();setStatus('保存状況を確認しました。');}catch(e){setStatus(e.message,true);}finally{busy=false;controls();}};
+$('cancelModelDownload').onclick=cancelModelDownload;$('cached').onclick=()=>load('cached');$('download').onclick=()=>load('download');$('cacheDownload').onclick=()=>load('cacheDownload');$('local').onclick=()=>load('local');$('check').onclick=async()=>{busy=true;controls();try{await lookup();setStatus('保存状況を確認しました。');}catch(e){setStatus(e.message,true);}finally{busy=false;controls();}};
 $('remove').onclick=async()=>{if(!confirm('選択したモデルのブラウザ保存データを削除しますか？'))return;busy=true;controls();try{const list=await lookup();if(current===selected())await dispose();const m=list.find(x=>x.url===selectedModel().url);if(m)await m.remove();await lookup();setStatus('選択モデルのキャッシュを削除しました。');}catch(e){setStatus(e.message,true);}finally{busy=false;controls();}};
 $('unload').onclick=async()=>{busy=true;controls();try{await dispose();setStatus('AIを停止しました。保存済みモデルは削除していません。');}catch(e){setStatus(e.message,true);}finally{busy=false;controls();}};
 // 送信できない場合も理由を表示し、入力文は消さない。

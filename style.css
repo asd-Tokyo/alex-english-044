@@ -147,3 +147,6 @@ details:not([open])>summary{min-height:28px;line-height:1.5!important}
 :root[data-theme="dark"]{--summary-ink:#f5f8fc}
 details>summary{font-size:16px!important;font-weight:800!important;color:var(--summary-ink)!important}
 details:not([open])>summary{font-size:16px!important}
+
+/* モデルの取得中だけ進捗と中止ボタンを表示。小さい画面では折り返す。 */
+.model-download-controls{align-items:center;flex-wrap:wrap;gap:8px}.model-download-controls[hidden],#cancelModelDownload[hidden],#progress[hidden]{display:none!important}.model-download-controls progress{flex:1 1 180px;min-width:0;width:auto;margin:0}.model-download-controls #cancelModelDownload{flex:0 1 auto;min-height:40px;border:1px solid currentColor;font-weight:700;white-space:normal}
