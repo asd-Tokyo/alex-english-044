@@ -156,3 +156,27 @@ details:not([open])>summary{font-size:16px!important}
 .stored-model-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid var(--line)}
 .stored-model-row span{overflow-wrap:anywhere;min-width:0}
 .stored-model-row button{flex:none}
+
+/* 見出しを探しやすくする蛍光ペン。折りたたみのクリック範囲は従来どおり行全体。
+   暗いテーマでも白い文字が読みやすいよう、色相は維持して明度を落とす。 */
+:root{--summary-marker:rgba(255,159,201,.33)}
+:root[data-summary-marker="yellow"]{--summary-marker:rgba(255,222,91,.43)}
+:root[data-summary-marker="mint"]{--summary-marker:rgba(100,219,171,.33)}
+:root[data-summary-marker="blue"]{--summary-marker:rgba(105,186,246,.32)}
+:root[data-summary-marker="lavender"]{--summary-marker:rgba(185,155,242,.33)}
+:root[data-theme="dark"]{--summary-marker:rgba(211,98,151,.31)}
+:root[data-theme="dark"][data-summary-marker="yellow"]{--summary-marker:rgba(207,172,61,.31)}
+:root[data-theme="dark"][data-summary-marker="mint"]{--summary-marker:rgba(49,180,130,.31)}
+:root[data-theme="dark"][data-summary-marker="blue"]{--summary-marker:rgba(77,157,225,.33)}
+:root[data-theme="dark"][data-summary-marker="lavender"]{--summary-marker:rgba(159,126,220,.33)}
+:root[data-summary-marker="none"],:root[data-theme="dark"][data-summary-marker="none"]{--summary-marker:transparent}
+details>summary>.summary-marker-text{
+  background-image:linear-gradient(to bottom,transparent 37%,var(--summary-marker) 37%,var(--summary-marker) 83%,transparent 83%);
+  padding:0 2px;
+  -webkit-box-decoration-break:clone;
+  box-decoration-break:clone;
+  border-radius:2px;
+}
+.marker-picker{margin-left:auto;display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);white-space:nowrap}
+.marker-picker select{font-size:11px;min-height:30px;padding:3px 6px;max-width:100%;background-color:var(--surface);border-color:var(--control-border)}
+@media(max-width:480px){.marker-picker select{min-height:34px}}

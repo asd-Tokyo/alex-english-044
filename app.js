@@ -50,8 +50,8 @@ const selectedModel=()=>models[selected()];
 const isCloud=key=>!!models[key]?.cloud;
 const otherGemma=key=>key==='gemma31'?'gemma':'gemma31';
 function updateWorkflowSummaries(){
- $('conditionsSummary').textContent=`② 会話内容・レベル・研究設定：${$('topic').value} / ${$('level').value}`;
- $('modeSummary').textContent=`③ 会話方法・音声：${$('chatMode').value==='voice'?'音声モード':'文字モード'}`;
+ $('conditionsSummary').querySelector('.summary-marker-text').textContent=`② 会話内容・レベル・研究設定：${$('topic').value} / ${$('level').value}`;
+ $('modeSummary').querySelector('.summary-marker-text').textContent=`③ 会話方法・音声：${$('chatMode').value==='voice'?'音声モード':'文字モード'}`;
 }
 for(const id of ['topic','level','chatMode'])$(id).addEventListener('change',updateWorkflowSummaries);
 updateWorkflowSummaries();
@@ -60,7 +60,7 @@ updateWorkflowSummaries();
 function updateModelSummary(){
  const label=ready&&current?models[current].label:selectedModel()?.label||'モデル未選択';
  const pending=ready&&current!==selected()?` / 選択中：${selectedModel().label}`:'';
- $('modelSummary').textContent=`① モデル選択・起動：${label}（${busy&&!ready?'起動・処理中':ready?'起動済み':$('status').classList.contains('error')?'エラー・設定を開く':'未起動'}）${pending}`;
+ $('modelSummary').querySelector('.summary-marker-text').textContent=`① モデル選択・起動：${label}（${busy&&!ready?'起動・処理中':ready?'起動済み':$('status').classList.contains('error')?'エラー・設定を開く':'未起動'}）${pending}`;
 }
 let quotaStore=null; // 利用者キーごとの実枠を推定できないため、このセッションのみ計測。
 const quotaMeters={gemma:createQuotaMeter(quotaStore,renderQuota),gemma31:createQuotaMeter(quotaStore,renderQuota,()=>Date.now(),QUOTA_KEY+'-31b')};
@@ -208,6 +208,20 @@ $('cloudDiagnosis').onclick=async()=>{
 
 function setTheme(value){if(!['light','gray','dark'].includes(value))value='light';document.documentElement.dataset.theme=value;document.querySelectorAll('[data-theme-choice]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeChoice===value)));try{localStorage.setItem('alex-appearance-v1',value);}catch{}}
 let theme='light';try{theme=localStorage.getItem('alex-appearance-v1')||'light';}catch{}setTheme(theme);document.querySelectorAll('[data-theme-choice]').forEach(b=>b.onclick=()=>setTheme(b.dataset.themeChoice));
+// 折りたたみ見出しに付ける蛍光ペンの色だけを、端末内に記憶しておく。
+// モデルや会話制御の設定とは独立させ、テーマ変更で選択色が失われないようにする。
+const markerChoices=['pink','yellow','mint','blue','lavender','none'];
+function setSummaryMarker(value){
+ if(!markerChoices.includes(value))value='pink';
+ document.documentElement.dataset.summaryMarker=value;
+ $('summaryMarker').value=value;
+ try{localStorage.setItem('alex-summary-marker-v1',value);}catch{}
+}
+let savedMarker='pink';
+try{savedMarker=localStorage.getItem('alex-summary-marker-v1')||'pink';}catch{}
+setSummaryMarker(savedMarker);
+$('summaryMarker').addEventListener('change',e=>setSummaryMarker(e.target.value));
+
 // Restore factual transcript memory when resuming controlled conversation, without generating replies.
 function stateFromRecords(records){const next=newState();for(const row of records){if(next.topic!==row.topic||!next.selected){next.topic=row.topic;next.selected=row.topic;next.theme=selectedTheme(row.topic);changeMemoryScope(next.memory,row.topic);}
  const intent=classify(row.user,next.last,'normal').id;observeMemory(next.memory,row.user,intent,row.topic);
@@ -348,7 +362,7 @@ async function load(kind){if(busy)return;const key=selected(),m=models[key];if(m
  await next.loadModel(source,config);if(signal.aborted)throw new DOMException('Stopped','AbortError');engine=next;next=null;ready=true;current=key;syncResearchModel(key,true);activeConfig={profile,threads:engine.getNumThreads(),requestedThreads:$('threads').value,backend:$('backend').value};$('benchResult').textContent='このモデル・設定で測定できます。';setStatus(`${m.label} 起動完了 / ${gpu?'WebGPU（指定）':'CPU指定'} / ${engine.getNumThreads()}スレッド`);$('cloudBackup').hidden=true;$('cloudConversationError').hidden=true;try{await lookup();}catch(e){console.warn(e);}
  }catch(e){if(!signal.aborted)console.error(e);if(next)try{await next.exit();}catch{}const cancelledDownload=signal.aborted&&localDownload?.phase==='download';setStatus(cancelledDownload?'ダウンロードをキャンセルしました。別のモデルを選べます。':signal.aborted?'起動を停止しました。':'起動エラー：'+(e.message||e),!signal.aborted);
  }finally{localDownload=null;controller=null;busy=false;$('progress').hidden=true;controls();}}
-function bubble(role,text,refs=[]){const timestamp=localTimestamp(new Date());transcriptEntries.push({role,text,refs,timestamp});updateCopy();const box=document.createElement('article');box.className='bubble '+role;const who=document.createElement('div');who.className='who';who.textContent=role==='user'?'You':'Alex';const clock=document.createElement('time');clock.className='chat-timestamp';clock.dateTime=timestamp.iso;clock.textContent=timestamp.time;clock.title=timestamp.full;clock.setAttribute('aria-label',timestamp.full);who.append(' ',clock);const content=document.createElement('div');content.className='content';content.textContent=text;box.append(who,content);if(role==='assistant'){const b=document.createElement('button');b.type='button';b.textContent='▶ もう一度';b.onclick=()=>{if(!voiceMode()||busy||recognition||preparing)return;clearLiveTimer();speak(text);};box.append(b);if(refs.some(r=>r.kind==='web')){const d=document.createElement('details');d.className='answer-sources';d.open=true;const summary=document.createElement('summary');summary.textContent='検索で取得した参照元';d.append(summary);for(const r of refs){const row=document.createElement('div'),a=document.createElement('a');a.href=r.url;a.textContent='['+r.label+'] '+r.title;a.target='_blank';a.rel='noopener noreferrer';row.append(a);if(r.license){const c=document.createElement('a');c.href='https://creativecommons.org/licenses/by-sa/4.0/';c.target='_blank';c.rel='noopener noreferrer';c.textContent=' ／ Wikipedia contributors ／ '+r.license;row.append(c);}d.append(row);}box.append(d);}else sourceManager.appendRefs(box,refs);}$('chat').querySelector('.empty')?.remove();$('chat').append(box);$('chat').scrollTop=$('chat').scrollHeight;return box;}
+function bubble(role,text,refs=[]){const timestamp=localTimestamp(new Date());transcriptEntries.push({role,text,refs,timestamp});updateCopy();const box=document.createElement('article');box.className='bubble '+role;const who=document.createElement('div');who.className='who';who.textContent=role==='user'?'You':'Alex';const clock=document.createElement('time');clock.className='chat-timestamp';clock.dateTime=timestamp.iso;clock.textContent=timestamp.time;clock.title=timestamp.full;clock.setAttribute('aria-label',timestamp.full);who.append(' ',clock);const content=document.createElement('div');content.className='content';content.textContent=text;box.append(who,content);if(role==='assistant'){const b=document.createElement('button');b.type='button';b.textContent='▶ もう一度';b.onclick=()=>{if(!voiceMode()||busy||recognition||preparing)return;clearLiveTimer();speak(text);};box.append(b);if(refs.some(r=>r.kind==='web')){const d=document.createElement('details');d.className='answer-sources';d.open=true;const summary=document.createElement('summary');const markerText=document.createElement('span');markerText.className='summary-marker-text';markerText.textContent='検索で取得した参照元';summary.append(markerText);d.append(summary);for(const r of refs){const row=document.createElement('div'),a=document.createElement('a');a.href=r.url;a.textContent='['+r.label+'] '+r.title;a.target='_blank';a.rel='noopener noreferrer';row.append(a);if(r.license){const c=document.createElement('a');c.href='https://creativecommons.org/licenses/by-sa/4.0/';c.target='_blank';c.rel='noopener noreferrer';c.textContent=' ／ Wikipedia contributors ／ '+r.license;row.append(c);}d.append(row);}box.append(d);}else sourceManager.appendRefs(box,refs);}$('chat').querySelector('.empty')?.remove();$('chat').append(box);$('chat').scrollTop=$('chat').scrollHeight;return box;}
 function chatOptions(key,instruction,prior,text){
  // All four selected Instruct GGUFs use their embedded chat templates (jinja:true).
  const turns=[...prior.map(x=>({...x})),{role:'user',content:text}];
